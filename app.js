@@ -1220,18 +1220,20 @@ function showSettings() {
   const lb = lsGet('lastBackup', 0);
   b.append(h('p', { class: 'muted' }, 'Son yedek: ' + (lb ? new Date(lb).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' }) : 'henüz yok')));
 
-  b.append(h('h4', { class: 'sec' }, 'Google Drive otomatik yedek (deneysel)'));
-  b.append(h('p', { class: 'muted' }, 'İstemci kimliği hazır, bir şey yapıştırman gerekmez. Bağlan\'a basıp Google hesabınla giriş yap. Yedek, Drive\'da "okuyucu-yedek.json" dosyasına yazılır. iPhone\'da giriş penceresi çalışmayabilir. Çalışmazsa yukarıdaki hatırlatmayı kullan.'));
-  const cid = h('input', { class: 'field', type: 'text', placeholder: '....apps.googleusercontent.com', value: driveCid(), autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-  cid.addEventListener('change', () => { lsSet('driveClientId', cid.value.trim()); });
+  b.append(h('h4', { class: 'sec' }, 'Google Drive yedeği'));
+  b.append(h('p', { class: 'muted' }, 'Yedek, Drive\'da "Okuyucu Yedek" klasörüne gider: kitapların PDF\'leri, okuma konumu, yer imleri, seri, hedef ve okuma hızın. Yeni kurulumda "Drive\'dan geri yükle" ile hepsi geri gelir. PDF\'ler büyük olabilir, Wi-Fi\'deyken yedekle.'));
   const dstat = h('p', { class: 'muted' }, lsGet('driveStatus', 'Bağlı değil.'));
-  const asw = h('div', { class: 'switch' + (lsGet('driveAuto', false) ? ' on' : '') }, h('i'));
-  b.append(cid,
-    h('div', { class: 'list', style: 'margin-top:10px' },
-      h('button', { class: 'item', onclick: async () => { lsSet('driveClientId', cid.value.trim()); dstat.textContent = 'Bağlanıyor…'; await driveBackup(true); dstat.textContent = lsGet('driveStatus', ''); } },
-        h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Drive\'a bağlan ve şimdi yedekle'))),
-      h('button', { class: 'item', onclick: () => { const v = !lsGet('driveAuto', false); lsSet('driveAuto', v); asw.classList.toggle('on', v); } },
-        h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Uygulama açılınca otomatik yedekle'), h('div', { class: 'l2' }, 'Günde en fazla bir kez dener.')), asw)),
+  const asw = h('div', { class: 'switch' + (driveAutoOn() ? ' on' : '') }, h('i'));
+  const refresh = () => { dstat.textContent = lsGet('driveStatus', ''); };
+  b.append(h('div', { class: 'list', style: 'margin-top:8px' },
+    h('button', { class: 'item', onclick: async () => { dstat.textContent = 'Yedekleniyor…'; await driveBackupUI(true); refresh(); } },
+      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Şimdi yedekle'), h('div', { class: 'l2' }, 'PDF\'ler dahil, Drive\'a bağlanır. Wi-Fi\'deyken yap.'))),
+    h('button', { class: 'item', onclick: async () => { dstat.textContent = 'Yedekleniyor…'; await driveBackupUI(false); refresh(); } },
+      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Sadece bilgileri yedekle'), h('div', { class: 'l2' }, 'Küçük, birkaç KB. PDF yüklemez.'))),
+    h('button', { class: 'item', onclick: async () => { await driveRestore(); refresh(); } },
+      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Drive\'dan geri yükle'), h('div', { class: 'l2' }, 'Kitapları, konumları, seriyi ve ayarları geri getirir.'))),
+    h('button', { class: 'item', onclick: () => { const v = !driveAutoOn(); lsSet('driveAuto', v); asw.classList.toggle('on', v); } },
+      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Günde bir kez yedek sor'), h('div', { class: 'l2' }, 'Uygulamayı ilk açtığında günde bir kez.')), asw)),
     dstat);
 }
 
@@ -1280,11 +1282,13 @@ async function buildBackup() {
   const books = [];
   for (const b of S.books) {
     const bm = await DB.byBook('bookmarks', b.id);
-    books.push({ name: b.orig || b.name, title: b.name, size: b.size, pages: b.pages, pos: b.pos, progress: b.progress, lastRead: b.lastRead, seconds: b.seconds, finished: b.finished, deleted: !!b.deletedAt, bookmarks: bm.map(m => ({ page: m.page, date: m.date })) });
+    books.push({ name: b.orig || b.name, title: b.name, driveId: b.driveId || null, size: b.size, pages: b.pages, pos: b.pos, progress: b.progress, lastRead: b.lastRead, seconds: b.seconds, finished: b.finished, deleted: !!b.deletedAt, bookmarks: bm.map(m => ({ page: m.page, date: m.date })) });
   }
   const sessions = (await DB.all('sessions')).map(s => ({ bookName: s.bookName, bookSize: s.bookSize, date: s.date, seconds: s.seconds, words: s.words, wpm: s.wpm }));
   saveDaily();
-  return JSON.stringify({ app: 'kitap-okuyucu', version: 2, date: Date.now(), books, sessions, daily: DAILY, goal: getGoal() });
+  return JSON.stringify({ app: 'kitap-okuyucu', version: 3, date: Date.now(), books, sessions, daily: DAILY, goal: getGoal(),
+    ach: { earned: getAch().earned }, bestStreak: lsGet('bestStreak', 0),
+    prefs: { theme: lsGet('theme', 'mavi'), bright: lsGet('bright', 100), warm: lsGet('warm', 0), achSound: lsGet('achSound', true), wake: lsGet('wake', true), backupFreq: lsGet('backupFreq', 'hafta') } });
 }
 async function doBackup() {
   const json = await buildBackup();
@@ -1341,65 +1345,177 @@ function driveToken(interactive) {
     tc.requestAccessToken({ prompt: interactive ? '' : 'none' });
   });
 }
-async function driveBackup(interactive) {
+/* Drive: klasör, yükleme, indirme */
+const DAPI = 'https://www.googleapis.com/drive/v3/files';
+const DAUTH = tok => ({ Authorization: 'Bearer ' + tok });
+async function dJson(r, what) {
+  if (!r.ok) { let t = ''; try { t = (await r.text()).slice(0, 140); } catch (e) {} throw new Error(what + ' hatası ' + r.status + (t ? ' · ' + t : '')); }
+  return r.json();
+}
+async function driveFind(tok, name, parent) {
+  const q = "name='" + name.replace(/'/g, "\\'") + "' and trashed=false" + (parent ? " and '" + parent + "' in parents" : '');
+  const d = await dJson(await fetch(DAPI + '?q=' + encodeURIComponent(q) + '&fields=files(id,size)', { headers: DAUTH(tok) }), 'Drive arama');
+  return (d.files || [])[0] || null;
+}
+async function driveFolder(tok, create) {
+  const q = "name='Okuyucu Yedek' and mimeType='application/vnd.google-apps.folder' and trashed=false";
+  const d = await dJson(await fetch(DAPI + '?q=' + encodeURIComponent(q) + '&fields=files(id)', { headers: DAUTH(tok) }), 'Drive klasör arama');
+  if (d.files && d.files[0]) return d.files[0].id;
+  if (!create) return null;
+  const c = await dJson(await fetch(DAPI + '?fields=id', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, DAUTH(tok)),
+    body: JSON.stringify({ name: 'Okuyucu Yedek', mimeType: 'application/vnd.google-apps.folder' }) }), 'Drive klasör oluşturma');
+  return c.id;
+}
+/* küçük dosya: tek istek; büyük dosya: devam ettirilebilir yükleme */
+async function driveUpload(tok, { name, parent, blob, mime, id }) {
+  const meta = id ? { name } : { name, parents: [parent] };
+  const base = 'https://www.googleapis.com/upload/drive/v3/files' + (id ? '/' + id : '');
+  if (blob.size <= 4 * 1024 * 1024) {
+    const bd = 'okuyucu' + uid();
+    const body = new Blob(['--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + bd + '\r\nContent-Type: ' + mime + '\r\n\r\n', blob, '\r\n--' + bd + '--']);
+    return dJson(await fetch(base + '?uploadType=multipart&fields=id,size', { method: id ? 'PATCH' : 'POST', headers: Object.assign({ 'Content-Type': 'multipart/related; boundary=' + bd }, DAUTH(tok)), body }), 'Drive yükleme');
+  }
+  const init = await fetch(base + '?uploadType=resumable&fields=id,size', { method: id ? 'PATCH' : 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(blob.size) }, DAUTH(tok)), body: JSON.stringify(meta) });
+  if (!init.ok) throw new Error('Drive yükleme oturumu hatası ' + init.status);
+  const loc = init.headers.get('Location');
+  if (!loc) throw new Error('Büyük dosya için yükleme adresi alınamadı');
+  return dJson(await fetch(loc, { method: 'PUT', headers: { 'Content-Type': mime }, body: blob }), 'Drive yükleme');
+}
+const fmtNow = t => new Date(t).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' });
+/* withPdfs: yüklenmemiş PDF'leri de yükle. Sonuç: {ok, up, failed, err} */
+async function driveBackup(interactive, withPdfs, showProg) {
+  let up = 0, failed = 0, err = '';
   try {
     const tok = await driveToken(interactive);
+    const folder = await driveFolder(tok, true);
+    if (withPdfs) {
+      const todo = S.books.filter(b => !b.deletedAt && !b.driveId);
+      for (let i = 0; i < todo.length; i++) {
+        const bk = todo[i];
+        if (showProg) loading('PDF yükleniyor ' + (i + 1) + '/' + todo.length + ' · ' + bk.name);
+        try {
+          const f = await DB.get('files', bk.id);
+          if (!f) continue;
+          const res = await driveUpload(tok, { name: 'kitap-' + bk.id + '.pdf', parent: folder, blob: f.blob, mime: 'application/pdf' });
+          bk.driveId = res.id; await DB.put('books', bk); up++;
+        } catch (e) { failed++; err = e.message || String(e); console.error(e); }
+      }
+    }
+    if (showProg) loading('Bilgiler yükleniyor…');
     const json = await buildBackup();
-    const name = 'okuyucu-yedek.json', auth = { Authorization: 'Bearer ' + tok };
-    let r = await fetch('https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent("name='" + name + "' and trashed=false") + '&fields=files(id)', { headers: auth });
-    if (!r.ok) throw new Error('Drive listeleme hatası ' + r.status);
-    const id = ((await r.json()).files || [])[0];
-    const bd = 'okuyucu' + uid();
-    const body = '--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ name, mimeType: 'application/json' }) +
-      '\r\n--' + bd + '\r\nContent-Type: application/json\r\n\r\n' + json + '\r\n--' + bd + '--';
-    const url = 'https://www.googleapis.com/upload/drive/v3/files' + (id ? '/' + id.id : '') + '?uploadType=multipart';
-    r = await fetch(url, { method: id ? 'PATCH' : 'POST', headers: Object.assign({ 'Content-Type': 'multipart/related; boundary=' + bd }, auth), body });
-    if (!r.ok) throw new Error('Drive yükleme hatası ' + r.status);
+    const old = await driveFind(tok, 'okuyucu-yedek.json', folder);
+    await driveUpload(tok, { name: 'okuyucu-yedek.json', parent: folder, blob: new Blob([json], { type: 'application/json' }), mime: 'application/json', id: old && old.id });
     const now = Date.now();
     lsSet('lastBackup', now); lsSet('lastDrive', now);
-    lsSet('driveStatus', 'Son Drive yedeği: ' + new Date(now).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' }));
-    return true;
+    lsSet('driveStatus', 'Son Drive yedeği: ' + fmtNow(now) + (failed ? ' · ' + failed + ' PDF yüklenemedi' : ''));
+    return { ok: true, up, failed, err };
   } catch (e) {
-    lsSet('driveStatus', 'Drive yedeği başarısız: ' + (e.message || e) + (interactive ? '' : ' (Ayarlar\'dan elle bağlan.)'));
-    return false;
-  }
+    err = e.message || String(e);
+    lsSet('driveStatus', 'Drive yedeği başarısız: ' + err + (interactive ? '' : ' (Ayarlar\'dan elle bağlan.)'));
+    return { ok: false, up, failed, err };
+  } finally { if (showProg) loading(''); }
 }
-function maybeDriveAuto() {
-  if (!lsGet('driveAuto', false) || !driveCid() || !S.books.length) return;
-  if (Date.now() - lsGet('lastDrive', 0) < 20 * 36e5) return;
-  driveBackup(false);
+async function driveBackupUI(withPdfs) {
+  const r = await driveBackup(true, withPdfs, true);
+  renderLibrary();
+  if (r.ok) await modal({ title: 'Drive yedeği tamam', text: 'Konum, yer imi, seri ve okuma hızın yedeklendi.' + (withPdfs ? '\n' + r.up + ' PDF yüklendi' + (r.failed ? ', ' + r.failed + ' PDF yüklenemedi (' + r.err + ')' : '') + '.' : '') });
+  else await modal({ title: 'Yedeklenemedi', text: r.err });
+  return r;
+}
+const driveAutoOn = () => lsGet('driveAuto', !!lsGet('lastDrive', 0));
+/* günde bir kez: PDF yükleme gerekiyorsa Wi-Fi'de misin diye sorar, gerekmiyorsa sessizce küçük yedek alır */
+async function maybeDriveDaily() {
+  if (!driveAutoOn() || !driveCid() || !S.books.length || TOUR.active) return;
+  const day = dayKey();
+  if (lsGet('driveAskDay', '') === day) return;
+  lsSet('driveAskDay', day);
+  const pending = S.books.filter(b => !b.deletedAt && !b.driveId).length;
+  if (!pending) { driveBackup(false, false, false); return; }
+  const r = await modal({ title: 'Günlük yedek', text: 'Konum, seri, okuma hızı ve yer imlerini Drive\'a yedekleyelim mi?\n\n' + pending + ' kitabın PDF\'i de yüklenecek. Dosyalar büyük olabilir, Wi-Fi\'de misin?',
+    buttons: [{ id: 'all', label: 'Evet, Wi-Fi\'deyim', primary: true }, { id: 'small', label: 'Sadece küçük bilgiler' }, { id: 'no', label: 'Şimdi değil' }] });
+  if (r.id === 'all') await driveBackupUI(true);
+  else if (r.id === 'small') await driveBackupUI(false);
+}
+
+/* yedeği uygula (dosyadan ya da Drive'dan) */
+async function applyBackup(data) {
+  if (!data || data.app !== 'kitap-okuyucu') throw new Error('Bu bir Okuyucu yedeği değil.');
+  let matched = 0, missing = 0;
+  for (const bb of data.books) {
+    const b = S.books.find(x => (x.orig || x.name) === bb.name && x.size === bb.size);
+    if (!b) { missing++; continue; }
+    if (bb.title && bb.title !== b.name) { if (!b.orig) b.orig = b.name; b.name = bb.title; }
+    if (bb.driveId && !b.driveId) b.driveId = bb.driveId;
+    b.pos = bb.pos; b.progress = bb.progress; b.lastRead = bb.lastRead; b.seconds = Math.max(b.seconds || 0, bb.seconds || 0); b.finished = bb.finished;
+    await DB.put('books', b);
+    for (const m of await DB.byBook('bookmarks', b.id)) await DB.del('bookmarks', m.id);
+    for (const m of bb.bookmarks) await DB.put('bookmarks', { bookId: b.id, page: m.page, date: m.date });
+    lsSet('pos_' + b.id, { pos: b.pos, t: Date.now() });
+    matched++;
+  }
+  const have = new Set((await DB.all('sessions')).map(s => s.date + '|' + s.bookName));
+  let ns = 0;
+  for (const s of data.sessions || []) {
+    if (have.has(s.date + '|' + s.bookName)) continue;
+    const b = S.books.find(x => (x.orig || x.name) === s.bookName && x.size === s.bookSize) || S.books.find(x => x.name === s.bookName && x.size === s.bookSize);
+    await DB.put('sessions', Object.assign({}, s, { bookId: b ? b.id : null })); ns++;
+  }
+  for (const k in (data.daily || {})) {
+    const d = data.daily[k], c = DAILY[k] || (DAILY[k] = { sec: 0, pg: 0 });
+    c.sec = Math.max(c.sec, d.sec || 0); c.pg = Math.max(c.pg, d.pg || 0); dailyDirty = true;
+  }
+  if (data.goal && data.goal.value) lsSet('goal', data.goal);
+  if (data.ach && data.ach.earned) { const A = getAch(); for (const m in data.ach.earned) if (!A.earned[m]) A.earned[m] = data.ach.earned[m]; lsSet('ach', A); }
+  if (data.bestStreak > lsGet('bestStreak', 0)) lsSet('bestStreak', data.bestStreak);
+  if (data.prefs) { for (const k of ['theme', 'bright', 'warm', 'achSound', 'wake', 'backupFreq']) if (data.prefs[k] !== undefined) lsSet(k, data.prefs[k]); applyTheme(); applyBright(); }
+  saveDaily(); await loadSessions();
+  renderLibrary();
+  return { matched, missing, ns };
 }
 async function doRestore(file) {
   try {
-    const data = JSON.parse(await file.text());
-    if (data.app !== 'kitap-okuyucu') throw new Error('Bu bir Okuyucu yedeği değil.');
-    let matched = 0, missing = 0;
-    for (const bb of data.books) {
-      const b = S.books.find(x => (x.orig || x.name) === bb.name && x.size === bb.size);
-      if (!b) { missing++; continue; }
-      if (bb.title && bb.title !== b.name) { if (!b.orig) b.orig = b.name; b.name = bb.title; }
-      b.pos = bb.pos; b.progress = bb.progress; b.lastRead = bb.lastRead; b.seconds = Math.max(b.seconds || 0, bb.seconds || 0); b.finished = bb.finished;
-      await DB.put('books', b);
-      for (const m of await DB.byBook('bookmarks', b.id)) await DB.del('bookmarks', m.id);
-      for (const m of bb.bookmarks) await DB.put('bookmarks', { bookId: b.id, page: m.page, date: m.date });
-      matched++;
-    }
-    const have = new Set((await DB.all('sessions')).map(s => s.date + '|' + s.bookName));
-    let ns = 0;
-    for (const s of data.sessions || []) {
-      if (have.has(s.date + '|' + s.bookName)) continue;
-      const b = S.books.find(x => (x.orig || x.name) === s.bookName && x.size === s.bookSize) || S.books.find(x => x.name === s.bookName && x.size === s.bookSize);
-      await DB.put('sessions', Object.assign({}, s, { bookId: b ? b.id : null })); ns++;
-    }
-    for (const k in (data.daily || {})) {
-      const d = data.daily[k], c = DAILY[k] || (DAILY[k] = { sec: 0, pg: 0 });
-      c.sec = Math.max(c.sec, d.sec || 0); c.pg = Math.max(c.pg, d.pg || 0); dailyDirty = true;
-    }
-    if (data.goal && data.goal.value) lsSet('goal', data.goal);   // on bayrağı yedekle gelir
-    saveDaily(); await loadSessions();
-    renderLibrary();
-    await modal({ title: 'Yedek yüklendi', text: matched + ' kitap eşleşti, ' + ns + ' okuma kaydı eklendi.' + (missing ? '\n' + missing + ' kitap kitaplıkta yok. O PDF\'leri ekleyip yedeği tekrar yükle.' : '') });
+    const r = await applyBackup(JSON.parse(await file.text()));
+    await modal({ title: 'Yedek yüklendi', text: r.matched + ' kitap eşleşti, ' + r.ns + ' okuma kaydı eklendi.' + (r.missing ? '\n' + r.missing + ' kitap kitaplıkta yok. O PDF\'leri ekleyip yedeği tekrar yükle.' : '') });
   } catch (e) { await modal({ title: 'Yedek yüklenemedi', text: String(e.message || e) }); }
+}
+/* Drive'dan tam geri yükleme: eksik kitapların PDF'lerini indirir, sonra konum, seri, hız vb. uygular */
+async function driveRestore() {
+  try {
+    loading('Drive\'a bağlanılıyor…');
+    const tok = await driveToken(true);
+    const folder = await driveFolder(tok, false);
+    let f = folder ? await driveFind(tok, 'okuyucu-yedek.json', folder) : null;
+    if (!f) f = await driveFind(tok, 'okuyucu-yedek.json', null);   // eski sürüm yedeği
+    if (!f) { loading(''); await modal({ title: 'Yedek bulunamadı', text: 'Drive\'da Okuyucu yedeği yok. Daha önce yedek aldığın Google hesabıyla bağlandığından emin ol.' }); return; }
+    loading('Yedek okunuyor…');
+    const rr = await fetch(DAPI + '/' + f.id + '?alt=media', { headers: DAUTH(tok) });
+    if (!rr.ok) throw new Error('Yedek indirilemedi (' + rr.status + ')');
+    const data = JSON.parse(await rr.text());
+    if (data.app !== 'kitap-okuyucu') throw new Error('Bu bir Okuyucu yedeği değil.');
+    const need = data.books.filter(bb => !bb.deleted && bb.driveId && !S.books.find(x => (x.orig || x.name) === bb.name && x.size === bb.size));
+    lsSet('tourOffered', true);
+    let got = 0, fail = 0;
+    for (let i = 0; i < need.length; i++) {
+      const bb = need[i];
+      loading('Kitap indiriliyor ' + (i + 1) + '/' + need.length + ' · ' + (bb.title || bb.name));
+      try {
+        const r = await fetch(DAPI + '/' + bb.driveId + '?alt=media', { headers: DAUTH(tok) });
+        if (!r.ok) throw new Error('indirme ' + r.status);
+        const blob = await r.blob();
+        await addFiles([new File([blob], bb.name + '.pdf', { type: 'application/pdf' })]);
+        got++;
+      } catch (e) { fail++; console.error(e); }
+    }
+    loading('Bilgiler uygulanıyor…');
+    const r = await applyBackup(data);
+    loading('');
+    await modal({ title: 'Drive\'dan geri yüklendi', text: got + ' kitap indirildi' + (fail ? ', ' + fail + ' kitap indirilemedi' : '') + '.\n' + r.matched + ' kitabın konumu ve yer imleri geri geldi, ' + r.ns + ' okuma kaydı eklendi.' + (r.missing ? '\n' + r.missing + ' kitabın PDF\'i Drive\'da yoktu.' : '') });
+    lsSet('driveAuto', true);
+  } catch (e) {
+    loading('');
+    await modal({ title: 'Geri yüklenemedi', text: String(e.message || e) });
+  }
 }
 
 /* ---------- bağlantılar ---------- */
@@ -1417,6 +1533,7 @@ function wire() {
   const pick = () => $('#fileInput').click();
   $('#btnAdd').addEventListener('click', pick);
   $('#btnAdd2').addEventListener('click', pick);
+  $('#btnRestoreDrive').addEventListener('click', driveRestore);
   $('#btnSettings').addEventListener('click', showSettings);
   $('#fileInput').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addFiles(f); });
   $('#restoreInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) doRestore(f); });
@@ -1616,7 +1733,7 @@ async function init() {
   renderLibrary();
   checkAchievements();
   setTimeout(maybeShowAchievement, 900);
-  setTimeout(() => { if (!achBusy) maybeBackupReminder(); maybeDriveAuto(); }, 1800);
+  setTimeout(() => { if (achBusy) return; if (driveAutoOn()) maybeDriveDaily(); else maybeBackupReminder(); }, 1800);
   if (T) { if (T.since) { T.acc += Date.now() - T.since; T.since = null; T.segs.push([T.startPos, T.maxPos]); persistT(); } }
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
