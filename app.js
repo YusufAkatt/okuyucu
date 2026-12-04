@@ -196,7 +196,7 @@ function today() { const k = dayKey(); return DAILY[k] || (DAILY[k] = { sec: 0, 
 function saveDaily() {
   if (!dailyDirty) return;
   const keys = Object.keys(DAILY).sort();
-  while (keys.length > 400) delete DAILY[keys.shift()];
+  while (keys.length > 3000) delete DAILY[keys.shift()];
   lsSet('daily', DAILY); dailyDirty = false;
 }
 /* ---- seri, başarılar, günlük hedef (isteğe bağlı) ---- */
@@ -281,6 +281,22 @@ function renderGoal() {
   box.hidden = false;
 }
 
+/* ortalamalar: takvim günü başına ve okuduğun günlerde */
+function readingStats() {
+  const keys = Object.keys(DAILY).filter(k => DAILY[k].sec > 0 || DAILY[k].pg > 0).sort();
+  const todayK = dayKey(), msDay = 864e5;
+  const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00') - new Date(a + 'T00:00')) / msDay) + 1;
+  const calc = (label, from) => {
+    let sec = 0, pg = 0, act = 0;
+    for (const k of keys) if (k >= from) { sec += DAILY[k].sec; pg += DAILY[k].pg; if (DAILY[k].sec >= 60) act++; }
+    const span = Math.max(1, daysBetween(from, todayK));
+    return { label, span, act, min: sec / 60 / span, pg: pg / span, actMin: act ? sec / 60 / act : 0, actPg: act ? pg / act : 0, totalMin: sec / 60 };
+  };
+  const ago = n => { const d = new Date(); d.setDate(d.getDate() - (n - 1)); return dayKey(d); };
+  const first = keys[0] || todayK;
+  return [calc('Son 7 gün', ago(7) < first && keys.length ? first : ago(7)), calc('Son 30 gün', ago(30) < first && keys.length ? first : ago(30)), calc('Tüm zaman', first)];
+}
+
 function showAchievementsPage() {
   const sh = sheet('Başarılar');
   const st = calcStreak(), n = st.n, best = Math.max(lsGet('bestStreak', 0), n), A = getAch();
@@ -289,6 +305,14 @@ function showAchievementsPage() {
     h('div', {}, h('b', { style: 'color:#ff9500' }, String(n)), h('span', {}, 'Güncel seri')),
     h('div', {}, h('b', {}, String(best)), h('span', {}, 'En uzun seri')),
     h('div', {}, h('b', { style: 'color:var(--green)' }, String(freeze)), h('span', {}, 'Dondurma hakkı'))));
+  const rs = readingStats();
+  sh.body.append(h('h4', { class: 'sec' }, 'Günlük ortalama'));
+  const rows = h('div', { class: 'list' });
+  rs.forEach(r => rows.append(h('div', { class: 'item' }, h('div', { class: 'grow' }, h('div', { class: 'l1' }, r.label),
+    h('div', { class: 'l2' }, r.act ? 'Okuduğun ' + r.act + ' günde: ' + Math.round(r.actMin) + ' dk, ' + (Math.round(r.actPg * 10) / 10) + ' sayfa' : 'Henüz kayıt yok')),
+    h('div', { style: 'text-align:right;font-variant-numeric:tabular-nums' }, h('div', { class: 'l1' }, Math.round(r.min) + ' dk'), h('div', { class: 'l2', style: 'margin:0' }, (Math.round(r.pg * 10) / 10) + ' sayfa')))));
+  sh.body.append(rows, h('p', { class: 'muted' }, 'Büyük rakamlar takvim günü başınadır (okumadığın günler dahil). Sayfa sayısı kaydırdığın sayfalardan hesaplanır, yaklaşıktır.'));
+  sh.body.append(h('h4', { class: 'sec' }, 'Başarılar'));
   const list = h('div', { class: 'list' });
   MILESTONES.forEach(m => {
     const e = A.earned[m];
@@ -581,13 +605,18 @@ function buildPages() {
   }
   layout();
 }
+/* kaydırma kipi: zoom yokken ya da çift dokunma (metne sığdır) zoomunda sadece dikey; elle yakınlaştırmada eksen kilitli iki yön */
+function applyScrollMode() {
+  const el = sc(), free = S.zoom > 1.01 && !S.fit;
+  el.style.overflowX = free ? 'auto' : 'hidden';
+  el.style.touchAction = free ? 'pan-x pan-y' : 'pan-y';
+}
 function layout() {
   const cw = sc().clientWidth;
   const base = (cw - 16) * S.zoom;
   S.tops.length = S.hs.length = S.ws.length = 0;
   // zoom yokken yatay kayma kapalı (sadece dikey), zoomluyken serbest ama eksen kilidiyle
-  sc().style.overflowX = S.zoom > 1.01 ? 'auto' : 'hidden';
-  sc().style.touchAction = S.zoom > 1.01 ? 'pan-x pan-y' : 'pan-y';
+  applyScrollMode();
   let y = 8;
   for (let i = 0; i < S.n; i++) {
     const w = base, hh = base * S.sizes[i].h / S.sizes[i].w;
@@ -810,7 +839,7 @@ function setZoom(z) {
   const el = sc(); let st = null, mom = 0;
   el.addEventListener('touchstart', e => {
     cancelAnimationFrame(mom);
-    if (e.touches.length !== 1 || S.zoom <= 1.01) { st = null; return; }
+    if (e.touches.length !== 1 || S.zoom <= 1.01 || S.fit) { st = null; return; }   // fit kipinde tarayıcının dikey kaydırması yeter
     const t = e.touches[0];
     st = { x: t.clientX, y: t.clientY, sl: el.scrollLeft, stp: el.scrollTop, axis: null, hist: [] };
   }, { passive: true });
@@ -909,6 +938,7 @@ async function fitToggle(cx, cy) {
   const prev = S.zoom;
   zoomTo(nz, cx, cy);
   S.fit = { prev };
+  applyScrollMode();   // yatay kaydırma tamamen kapanır
   el.scrollLeft = 8 + (bb.l + bb.r) / 2 * S.ws[i] - el.clientWidth / 2;
   tourNotify('fit');
 }
@@ -1187,7 +1217,7 @@ function showSettings() {
   drawGS();
   const asw2 = h('div', { class: 'switch' + (lsGet('achSound', true) ? ' on' : '') }, h('i'));
   b.append(h('div', { class: 'list' },
-    h('button', { class: 'item', onclick: showAchievementsPage }, h('div', { class: 'grow l1' }, 'Başarılar'), '›'),
+    h('button', { class: 'item', onclick: showAchievementsPage }, h('div', { class: 'grow l1' }, 'Başarılar ve istatistikler'), '›'),
     h('button', { class: 'item', onclick: async () => { await openGoalMenu(); drawGS(); } }, h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Günlük hedef'), gstat), '›'),
     h('button', { class: 'item', onclick: () => { const v = !lsGet('achSound', true); lsSet('achSound', v); asw2.classList.toggle('on', v); if (v) playChime(); } },
       h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Başarı sesi'), h('div', { class: 'l2' }, 'iPhone sessiz moddaysa ses çalmaz.')), asw2)));
@@ -1282,13 +1312,13 @@ async function buildBackup() {
   const books = [];
   for (const b of S.books) {
     const bm = await DB.byBook('bookmarks', b.id);
-    books.push({ name: b.orig || b.name, title: b.name, driveId: b.driveId || null, size: b.size, pages: b.pages, pos: b.pos, progress: b.progress, lastRead: b.lastRead, seconds: b.seconds, finished: b.finished, deleted: !!b.deletedAt, bookmarks: bm.map(m => ({ page: m.page, date: m.date })) });
+    books.push({ name: b.orig || b.name, title: b.name, driveId: b.driveId || null, size: b.size, pages: b.pages, pos: b.pos, progress: b.progress, lastRead: b.lastRead, seconds: b.seconds, finished: b.finished, deleted: !!b.deletedAt, deletedAt: b.deletedAt || null, bookmarks: bm.map(m => ({ page: m.page, date: m.date })) });
   }
   const sessions = (await DB.all('sessions')).map(s => ({ bookName: s.bookName, bookSize: s.bookSize, date: s.date, seconds: s.seconds, words: s.words, wpm: s.wpm }));
   saveDaily();
   return JSON.stringify({ app: 'kitap-okuyucu', version: 3, date: Date.now(), books, sessions, daily: DAILY, goal: getGoal(),
     ach: { earned: getAch().earned }, bestStreak: lsGet('bestStreak', 0),
-    prefs: { theme: lsGet('theme', 'mavi'), bright: lsGet('bright', 100), warm: lsGet('warm', 0), achSound: lsGet('achSound', true), wake: lsGet('wake', true), backupFreq: lsGet('backupFreq', 'hafta') } });
+    prefs: { theme: lsGet('theme', 'mavi'), bright: lsGet('bright', 100), warm: lsGet('warm', 0), achSound: lsGet('achSound', true), wake: lsGet('wake', true), backupFreq: lsGet('backupFreq', 'hafta'), zoom: lsGet('zoom', 1), tourDone: lsGet('tourDone', false), tourOffered: lsGet('tourOffered', false), driveAuto: driveAutoOn() } });
 }
 async function doBackup() {
   const json = await buildBackup();
@@ -1390,7 +1420,7 @@ async function driveBackup(interactive, withPdfs, showProg) {
     const tok = await driveToken(interactive);
     const folder = await driveFolder(tok, true);
     if (withPdfs) {
-      const todo = S.books.filter(b => !b.deletedAt && !b.driveId);
+      const todo = S.books.filter(b => !b.driveId);
       for (let i = 0; i < todo.length; i++) {
         const bk = todo[i];
         if (showProg) loading('PDF yükleniyor ' + (i + 1) + '/' + todo.length + ' · ' + bk.name);
@@ -1430,7 +1460,7 @@ async function maybeDriveDaily() {
   const day = dayKey();
   if (lsGet('driveAskDay', '') === day) return;
   lsSet('driveAskDay', day);
-  const pending = S.books.filter(b => !b.deletedAt && !b.driveId).length;
+  const pending = S.books.filter(b => !b.driveId).length;
   if (!pending) { driveBackup(false, false, false); return; }
   const r = await modal({ title: 'Günlük yedek', text: 'Konum, seri, okuma hızı ve yer imlerini Drive\'a yedekleyelim mi?\n\n' + pending + ' kitabın PDF\'i de yüklenecek. Dosyalar büyük olabilir, Wi-Fi\'de misin?',
     buttons: [{ id: 'all', label: 'Evet, Wi-Fi\'deyim', primary: true }, { id: 'small', label: 'Sadece küçük bilgiler' }, { id: 'no', label: 'Şimdi değil' }] });
@@ -1447,6 +1477,7 @@ async function applyBackup(data) {
     if (!b) { missing++; continue; }
     if (bb.title && bb.title !== b.name) { if (!b.orig) b.orig = b.name; b.name = bb.title; }
     if (bb.driveId && !b.driveId) b.driveId = bb.driveId;
+    if (bb.deleted && !b.deletedAt) b.deletedAt = bb.deletedAt || Date.now();
     b.pos = bb.pos; b.progress = bb.progress; b.lastRead = bb.lastRead; b.seconds = Math.max(b.seconds || 0, bb.seconds || 0); b.finished = bb.finished;
     await DB.put('books', b);
     for (const m of await DB.byBook('bookmarks', b.id)) await DB.del('bookmarks', m.id);
@@ -1468,7 +1499,7 @@ async function applyBackup(data) {
   if (data.goal && data.goal.value) lsSet('goal', data.goal);
   if (data.ach && data.ach.earned) { const A = getAch(); for (const m in data.ach.earned) if (!A.earned[m]) A.earned[m] = data.ach.earned[m]; lsSet('ach', A); }
   if (data.bestStreak > lsGet('bestStreak', 0)) lsSet('bestStreak', data.bestStreak);
-  if (data.prefs) { for (const k of ['theme', 'bright', 'warm', 'achSound', 'wake', 'backupFreq']) if (data.prefs[k] !== undefined) lsSet(k, data.prefs[k]); applyTheme(); applyBright(); }
+  if (data.prefs) { for (const k of ['theme', 'bright', 'warm', 'achSound', 'wake', 'backupFreq', 'zoom', 'tourDone', 'tourOffered', 'driveAuto']) if (data.prefs[k] !== undefined) lsSet(k, data.prefs[k]); S.zoom = lsGet('zoom', 1); applyTheme(); applyBright(); }
   saveDaily(); await loadSessions();
   renderLibrary();
   return { matched, missing, ns };
@@ -1493,7 +1524,7 @@ async function driveRestore() {
     if (!rr.ok) throw new Error('Yedek indirilemedi (' + rr.status + ')');
     const data = JSON.parse(await rr.text());
     if (data.app !== 'kitap-okuyucu') throw new Error('Bu bir Okuyucu yedeği değil.');
-    const need = data.books.filter(bb => !bb.deleted && bb.driveId && !S.books.find(x => (x.orig || x.name) === bb.name && x.size === bb.size));
+    const need = data.books.filter(bb => bb.driveId && !S.books.find(x => (x.orig || x.name) === bb.name && x.size === bb.size));
     lsSet('tourOffered', true);
     let got = 0, fail = 0;
     for (let i = 0; i < need.length; i++) {
@@ -1582,7 +1613,7 @@ const TOUR_STEPS = [
   { view: 'reader', bars: false, target: centerRect, wait: 'bars', title: 'Araçları aç', text: 'Sayfaya bir kez dokun, çubuklar açılsın.', tip: 'Tekrar dokununca gizlenir.' },
   { view: 'reader', bars: true, target: () => $('#botbar .row'), wait: 'slider', title: 'Sayfaya atla', text: 'Kaydırıcıyı sürükle.', tip: 'Soldaki sayıya dokunursan sayfa numarası yazarsın.' },
   { view: 'reader', bars: false, target: centerRect, wait: 'zoom', title: 'Yakınlaştır', text: 'İki parmağınla sayfayı aç ya da kapa. Parmakların hareket ederken sayfa büyür.', tip: 'Yakınlaşınca tek parmakla yana kaydırabilirsin.' },
-  { view: 'reader', bars: false, target: centerRect, wait: 'fit', title: 'Çift dokunma', text: 'Sayfaya hızlıca iki kez dokun: metne sığar. Tekrar dokununca geri döner.', tip: 'Kenar boşlukları kırpılır, yazı büyür.' },
+  { view: 'reader', bars: false, target: centerRect, wait: 'fit', title: 'Çift dokunma', text: 'Sayfaya hızlıca iki kez dokun: metne sığar. Tekrar dokununca geri döner.', tip: 'Kenar boşlukları kırpılır, yazı büyür. Bu kipte sayfa sadece yukarı aşağı kayar.' },
   { view: 'reader', bars: true, target: () => $('#btnBright'), wait: 'bright', title: 'Parlaklık ve sıcak ton', text: 'Güneş simgesine dokun. Gece için parlaklığı azalt, sıcak ton ekle.', tip: 'Sadece sayfayı etkiler, telefonun ayarına dokunmaz.' },
   { view: 'reader', bars: true, target: () => $('#btnMark'), wait: 'mark', title: 'Yer imi', text: 'Bulunduğun sayfaya yer imi koy.', tip: 'Tur bitince bu deneme yer imi silinir.' },
   { view: 'reader', bars: true, target: () => $('#btnMarks'), title: 'Yer imleri', text: 'Tüm yer imlerini listeler. Birine dokununca o sayfaya gidersin.' },
