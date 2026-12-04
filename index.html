@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="tr" data-theme="mavi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Okuyucu">
+<meta name="theme-color" content="#1f3f7a">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<title>Kitap Okuyucu</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- KİTAPLIK -->
+<section id="libView" class="view">
+  <header class="bar">
+    <h1>Kitaplığım</h1>
+    <button class="ib" id="btnAdd" aria-label="PDF ekle"></button>
+    <button class="ib" id="btnSettings" aria-label="Ayarlar"></button>
+  </header>
+  <div id="libBody">
+    <div id="grid"></div>
+    <div id="empty" hidden>
+      <p>Kitaplığın boş.</p>
+      <button class="btn primary" id="btnAdd2">PDF Ekle</button>
+      <p class="muted">Dosyalar uygulamasından bir PDF seç.</p>
+    </div>
+  </div>
+</section>
+
+<!-- OKUYUCU -->
+<section id="readerView" class="view" hidden>
+  <div id="scroller"><div id="pages"></div></div>
+
+  <header class="bar floating" id="topbar">
+    <button class="ib" id="btnBack" aria-label="Kitaplık"></button>
+    <h2 id="rTitle"></h2>
+    <button class="ib" id="btnSearch" aria-label="Ara"></button>
+    <button class="ib" id="btnMark" aria-label="Yer imi"></button>
+    <button class="ib" id="btnMarks" aria-label="Yer imleri"></button>
+    <button class="ib" id="btnZoomOut" aria-label="Uzaklaştır"></button>
+    <button class="ib" id="btnZoomIn" aria-label="Yakınlaştır"></button>
+  </header>
+
+  <footer class="bar floating bottom" id="botbar">
+    <button class="pill" id="btnGoto">1 / 1</button>
+    <input type="range" id="slider" min="1" max="1" value="1" aria-label="Sayfa">
+  </footer>
+
+  <button id="fab" aria-label="Kronometre"></button>
+  <div id="timerPanel" hidden>
+    <div id="tpTime">00:00</div>
+    <div id="tpInfo" class="muted"></div>
+    <div id="tpBtns"></div>
+  </div>
+</section>
+
+<div id="loading" hidden><div class="spinner"></div><div id="loadingText">Yükleniyor…</div></div>
+<div id="toast" hidden></div>
+<input type="file" id="fileInput" accept="application/pdf,.pdf" multiple hidden>
+<input type="file" id="restoreInput" accept="application/json,.json" hidden>
+
+<script src="pdf.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
