@@ -256,7 +256,7 @@ async function bookMenu(b) {
       { id: 'fin', label: b.finished ? 'Bitti işaretini kaldır' : 'Bitti olarak işaretle' },
       { id: 'del', label: 'Sil (Silinenler\'e taşı)', danger: true },
       { id: 'cancel', label: 'Vazgeç' },
-    ]
+    ].filter(x => !TOUR.active || x.id === 'det' || x.id === 'cancel')   // turda silme/işaretleme gizli
   });
   if (r.id === 'det') {
     const ses = S.sessions.filter(s => s.bookId === b.id);
@@ -270,6 +270,7 @@ async function bookMenu(b) {
       '\nKalan tahmini: ' + (rem ? '~' + fmtDur(rem) : '—') +
       '\nEklenme: ' + new Date(b.addedAt).toLocaleDateString('tr-TR') });
   }
+  tourNotify('menu');
   if (r.id === 'fin') { b.finished = !b.finished; await DB.put('books', b); renderLibrary(); }
   if (r.id === 'del') {
     b.deletedAt = Date.now(); await DB.put('books', b); renderLibrary();
@@ -323,6 +324,7 @@ async function addFiles(files) {
   loading('');
   renderLibrary();
   if (added) toast(added + ' kitap eklendi');
+  if (added && !lsGet('tourOffered', false)) setTimeout(offerTour, 900);
 }
 
 /* ---------- OKUYUCU ---------- */
@@ -339,7 +341,9 @@ function hideBars() {
   $('#pageHap').classList.remove('gone');
   $('#timerPanel').hidden = true; $('#brightPanel').hidden = true;
 }
-function toggleBars() { $('#topbar').classList.contains('hide') ? showBars(false) : hideBars(); }
+function toggleBars() {
+  if ($('#topbar').classList.contains('hide')) { showBars(false); tourNotify('bars'); } else hideBars();
+}
 
 async function openBook(id) {
   const book = S.books.find(b => b.id === id);
@@ -387,6 +391,7 @@ async function openBook(id) {
     hideBars();
     updateFab();
     wake();
+    tourNotify('opened');
     setTimeout(() => { if (token === S.token) ensureText(); }, 1500);
     if (T && T.bookId === id && T.since) { /* devam eden kronometre */ }
   } catch (e) {
@@ -542,6 +547,7 @@ async function closeBook() {
   $('#pages').textContent = '';
   $('#readerView').hidden = true; $('#libView').hidden = false;
   renderLibrary();
+  tourNotify('back');
 }
 
 function gotoPage(i, jump = true) { // i: 0 tabanlı
@@ -569,6 +575,7 @@ function zoomTo(nz, cx, cy) {
   const i = clamp(Math.floor(posC), 0, S.n - 1), f = posC - i;
   el.scrollTop = S.tops[i] + f * S.hs[i] - cy;
   el.scrollLeft = px * r - cx;
+  tourNotify('zoom');
 }
 function setZoom(z) {
   const el = sc();
@@ -628,6 +635,7 @@ function setZoom(z) {
 /* sayfa takibi (günlük sayfa hedefi) */
 let lastPosD = null;
 function trackPages(p) {
+  if (TOUR.active) { lastPosD = null; return; }   // tur sırasında hedef sayılmaz
   if (lastPosD != null) { const d = p - lastPosD; if (d > 0 && d < 3) { today().pg += d; dailyDirty = true; } }
   lastPosD = p;
 }
@@ -636,7 +644,7 @@ function trackPages(p) {
 let lastAct = Date.now(), dTick = 0;
 ['scroll', 'touchstart', 'touchmove', 'click'].forEach(ev => sc().addEventListener(ev, () => { lastAct = Date.now(); }, { passive: true }));
 setInterval(() => {
-  if (!S.cur || document.visibilityState !== 'visible') return;
+  if (!S.cur || document.visibilityState !== 'visible' || TOUR.active) return;
   if (Date.now() - lastAct < 150000 || (T && T.since)) { today().sec += 1; dailyDirty = true; }
   if (++dTick % 10 === 0) saveDaily();
 }, 1000);
@@ -680,16 +688,17 @@ async function pageBBox(i) {
 /* çift dokunma: metne sığdır / geri dön */
 async function fitToggle(cx, cy) {
   const el = sc();
-  if (S.fit) { const z = S.fit.prev; zoomTo(z, cx, cy); return; }
-  if (S.zoom > 1.06) { zoomTo(1, cx, cy); return; }
+  if (S.fit) { const z = S.fit.prev; zoomTo(z, cx, cy); tourNotify('fit'); return; }
+  if (S.zoom > 1.06) { zoomTo(1, cx, cy); tourNotify('fit'); return; }
   const i = clamp(Math.floor(getPos(el.scrollTop + cy)), 0, S.n - 1);
   const bb = await pageBBox(i);
   const nz = clamp(1 / ((bb.r - bb.l) * 1.02), 1, ZMAX);
-  if (nz < 1.06) { toast('Metin zaten sayfayı dolduruyor', 1500); return; }
+  if (nz < 1.06) { toast('Metin zaten sayfayı dolduruyor', 1500); tourNotify('fit'); return; }
   const prev = S.zoom;
   zoomTo(nz, cx, cy);
   S.fit = { prev };
   el.scrollLeft = 8 + (bb.l + bb.r) / 2 * S.ws[i] - el.clientWidth / 2;
+  tourNotify('fit');
 }
 /* dokununca çubuk aç/kapat; çift dokununca sığdır */
 let lastTap = 0, lastX = 0, lastY = 0, tapT = 0;
@@ -748,6 +757,8 @@ function startTimer() {
   if (!T) T = { bookId: S.cur.id, acc: 0, since: Date.now(), startPos: p, maxPos: p, segs: [] };
   else { T.since = Date.now(); T.startPos = p; T.maxPos = p; }
   persistT(); updateFab(); startTick();
+  if (TOUR.active) TOUR.timerTouched = true;
+  tourNotify('timerstart');
 }
 function pauseTimer() {
   if (!T || !T.since) return;
@@ -808,13 +819,14 @@ $('#btnTimer').addEventListener('click', e => {
   e.stopPropagation();
   $('#brightPanel').hidden = true;
   const p = $('#timerPanel'); p.hidden = !p.hidden;
-  if (!p.hidden) renderPanel();
+  if (!p.hidden) { renderPanel(); tourNotify('timerpanel'); }
 });
 
 async function finishTimer({ silent }) {
   if (!T) return;
   pauseTimer();
   const t = T; T = null; persistT(); clearInterval(tInt); updateFab();
+  if (TOUR.active) { toast('Deneme: süre kaydedilmedi', 1800); tourNotify('timerend'); return; }
   const seconds = Math.round(t.acc / 1000);
   let book = S.books.find(b => b.id === t.bookId);
   if (seconds < 10) { if (!silent) toast('Süre çok kısa, kaydedilmedi'); return; }
@@ -873,6 +885,8 @@ async function toggleMark() {
     const m = { bookId: S.cur.id, page, date: Date.now() };
     m.id = await DB.put('bookmarks', m); S.bookmarks.push(m);
     toast('Sayfa ' + (page + 1) + ' işaretlendi', 1200);
+    if (TOUR.active) TOUR.marks.push(m.id);
+    tourNotify('mark');
   }
   updateUI();
 }
@@ -971,6 +985,11 @@ function showSettings() {
   drawG();
   b.append(seg, h('div', { class: 'numrow' }, nin, unit));
   b.append(h('p', { class: 'muted' }, 'Kitap açıkken ve ekrana dokunuyorken süre kendiliğinden sayılır. Günde en az 1 dk okuyunca seri artar.'));
+
+  b.append(h('h4', { class: 'sec' }, 'Yardım'));
+  b.append(h('div', { class: 'list' },
+    h('button', { class: 'item', onclick: () => { document.querySelectorAll('.sheet').forEach(s => s.remove()); tourStart(); } },
+      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Uygulama tanıtımı'), h('div', { class: 'l2' }, 'Tüm özellikleri adım adım gösteren kısa tur.')), '›')));
 
   b.append(h('h4', { class: 'sec' }, 'Kayıtlar'));
   const list = h('div', { class: 'list' });
@@ -1180,9 +1199,9 @@ function wire() {
   setIcon($('#btnMarks'), 'marks'); setIcon($('#btnBright'), 'sun'); setIcon($('#btnLibSearch'), 'search');
   $('#backIcon').append(icon('back')); updateFab();
   $('#btnLibSearch').addEventListener('click', () => { $('#libScroll').scrollTo({ top: 0, behavior: 'smooth' }); setTimeout(() => $('#libSearch').focus(), 250); });
-  $('#libSearch').addEventListener('input', e => { S.libQuery = e.target.value; renderLibrary(); });
+  $('#libSearch').addEventListener('input', e => { S.libQuery = e.target.value; renderLibrary(); if (e.target.value.length >= 1) tourNotify('libsearch'); });
   $('#libScroll').addEventListener('scroll', e => $('#libNav').classList.toggle('solid', e.target.scrollTop > 40), { passive: true });
-  $('#btnBright').addEventListener('click', e => { e.stopPropagation(); $('#timerPanel').hidden = true; const p = $('#brightPanel'); p.hidden = !p.hidden; clearTimeout(barTimer); });
+  $('#btnBright').addEventListener('click', e => { e.stopPropagation(); $('#timerPanel').hidden = true; const p = $('#brightPanel'); p.hidden = !p.hidden; clearTimeout(barTimer); if (!p.hidden) tourNotify('bright'); });
   $('#brightSlider').addEventListener('input', e => { lsSet('bright', +e.target.value); applyBright(); });
   $('#warmSlider').addEventListener('input', e => { lsSet('warm', +e.target.value); applyBright(); });
   const pick = () => $('#fileInput').click();
@@ -1203,11 +1222,173 @@ function wire() {
   });
   const sl = $('#slider');
   sl.addEventListener('input', () => { $('#btnGoto').textContent = sl.value + ' / ' + S.n; clearTimeout(barTimer); });
-  sl.addEventListener('change', () => gotoPage(+sl.value - 1));
+  sl.addEventListener('change', () => { gotoPage(+sl.value - 1); tourNotify('slider'); });
   document.addEventListener('click', e => {
     const p = $('#timerPanel');
     if (!p.hidden && e.target.isConnected && !p.contains(e.target) && !$('#btnTimer').contains(e.target)) p.hidden = true;
   });
+}
+
+/* ---------- TANITIM TURU ---------- */
+const TOUR = { active: false, i: 0, bookId: null, orig: null, marks: [], timerTouched: false, notifyT: 0, placeT: 0 };
+let tourEl = null;
+function tourNotify(kind) {
+  if (!TOUR.active) return;
+  const st = TOUR_STEPS[TOUR.i];
+  if (st && st.wait === kind) {
+    clearTimeout(TOUR.notifyT);
+    const at = TOUR.i;
+    TOUR.notifyT = setTimeout(() => { if (TOUR.active && TOUR.i === at) tourGo(at + 1); }, 700);
+  }
+}
+const centerRect = () => ({ left: 22, top: window.innerHeight * 0.2, width: window.innerWidth - 44, height: window.innerHeight * 0.42 });
+const TOUR_STEPS = [
+  { view: 'lib', title: 'Hoş geldin', text: 'Kısa bir turla bütün özellikleri birlikte deneyelim. Her adımda İleri\'ye basabilir ya da gösterileni gerçekten deneyebilirsin.', tip: 'İstediğin an sağ üstten Geç diyebilirsin.' },
+  { view: 'lib', target: () => $('.card'), title: 'Kitaplığın', text: 'Eklediğin kitaplar burada. Kartta ilerleme, son okuma ve kalan süre görünür.', tip: 'Aşağı kaydırdıkça üstteki başlık küçülür.' },
+  { view: 'lib', target: () => $('.card .more'), wait: 'menu', title: 'Kitap menüsü', text: '⋯ düğmesine dokun. Detaylar\'da ortalama okuma hızını görürsün.', tip: 'Normalde buradan kitabı silebilir ya da "Bitti" işaretleyebilirsin. Turda gizli.' },
+  { view: 'lib', target: () => $('#libSearchRow'), wait: 'libsearch', exit: () => { S.libQuery = ''; $('#libSearch').value = ''; renderLibrary(); }, title: 'Kitap arama', text: 'Kitap adından arayabilirsin. Birkaç harf yaz.', tip: 'Üstteki büyüteç simgesi seni buraya getirir.' },
+  { view: 'lib', target: () => $('#btnAdd'), title: 'Kitap ekle', text: '+ düğmesiyle Dosyalar uygulamasından yeni PDF seçersin.', tip: 'Aynı anda birden fazla PDF seçebilirsin.' },
+  { view: 'lib', target: () => $('#goalStrip'), title: 'Hedef ve seri', text: 'Bugün ne kadar okuduğun ve kaç gündür arka arkaya okuduğun burada.', tip: 'Hedefi Ayarlar\'dan süre ya da sayfa olarak seçersin.' },
+  { view: 'lib', target: () => $('#btnSettings'), title: 'Ayarlar', text: 'Tema, ekran, günlük hedef, yedek ve bu tanıtım burada.', tip: 'Yedeği ara sıra Drive\'a kaydetmeyi unutma.' },
+  { view: 'lib', target: () => $('.card'), wait: 'opened', title: 'Kitabı aç', text: 'Kitaba dokun. Kaldığın sayfadan devam eder.', tip: 'Kapatınca konumun kendiliğinden kaydedilir.' },
+  { view: 'reader', bars: false, target: () => $('#pageHap'), title: 'Sayfa göstergesi', text: 'Okurken ekranda sadece bu küçük gösterge durur.', tip: 'Kronometre çalışırken süre de yanında görünür.' },
+  { view: 'reader', bars: false, target: centerRect, wait: 'bars', title: 'Araçları aç', text: 'Sayfaya bir kez dokun, çubuklar açılsın.', tip: 'Tekrar dokununca gizlenir.' },
+  { view: 'reader', bars: true, target: () => $('#botbar .row'), wait: 'slider', title: 'Sayfaya atla', text: 'Kaydırıcıyı sürükle.', tip: 'Soldaki sayıya dokunursan sayfa numarası yazarsın.' },
+  { view: 'reader', bars: false, target: centerRect, wait: 'zoom', title: 'Yakınlaştır', text: 'İki parmağınla sayfayı aç ya da kapa. Parmakların hareket ederken sayfa büyür.', tip: 'Yakınlaşınca tek parmakla yana kaydırabilirsin.' },
+  { view: 'reader', bars: false, target: centerRect, wait: 'fit', title: 'Çift dokunma', text: 'Sayfaya hızlıca iki kez dokun: metne sığar. Tekrar dokununca geri döner.', tip: 'Kenar boşlukları kırpılır, yazı büyür.' },
+  { view: 'reader', bars: true, target: () => $('#btnBright'), wait: 'bright', title: 'Parlaklık ve sıcak ton', text: 'Güneş simgesine dokun. Gece için parlaklığı azalt, sıcak ton ekle.', tip: 'Sadece sayfayı etkiler, telefonun ayarına dokunmaz.' },
+  { view: 'reader', bars: true, target: () => $('#btnMark'), wait: 'mark', title: 'Yer imi', text: 'Bulunduğun sayfaya yer imi koy.', tip: 'Tur bitince bu deneme yer imi silinir.' },
+  { view: 'reader', bars: true, target: () => $('#btnMarks'), title: 'Yer imleri', text: 'Tüm yer imlerini listeler. Birine dokununca o sayfaya gidersin.' },
+  { view: 'reader', bars: true, target: () => $('#btnSearch'), title: 'Kitapta arama', text: 'Kitap içinde kelime ara. Sonuca dokununca o sayfaya gidersin.', tip: 'Taranmış (fotoğraf) PDF\'lerde çalışmaz.' },
+  { view: 'reader', bars: true, target: () => $('#btnTimer'), wait: 'timerpanel', title: 'Kronometre', text: 'Saat simgesine dokun.', tip: 'Okurken ekran kapanmaz.' },
+  { view: 'reader', bars: true, target: () => $('#timerPanel'), wait: 'timerstart', pre: () => { renderPanel(); $('#timerPanel').hidden = false; }, title: 'Başlat', text: 'Başlat\'a basıp okumaya başlarsın.', tip: 'Uygulamadan çıkınca kendiliğinden duraklar.' },
+  { view: 'reader', bars: true, target: () => $('#timerPanel'), wait: 'timerend', pre: () => { renderPanel(); $('#timerPanel').hidden = false; }, title: 'Duraklat ya da bitir', text: 'Bitir\'e basınca süren, okuduğun kelime ve dakikadaki hızın hesaplanır.', tip: 'Turda bu deneme kaydedilmez.' },
+  { view: 'reader', bars: true, target: () => $('#remain'), pre: () => { tourClearTimer(); }, title: 'Kalan süre', text: () => S.wpm ? 'Hızına göre kitabı bitirmene kalan süre burada görünür.' : 'Kronometreyle hızını ölçünce, kitabı bitirmene kalan süre burada görünür.', tip: 'Kitap kartında da aynı tahmin vardır.' },
+  { view: 'reader', bars: true, target: () => $('#btnBack'), wait: 'back', title: 'Kitaplığa dön', text: 'Kitaplık\'a dokun.', tip: 'Konumun zaten kayıtlı.' },
+  { view: 'lib', end: true, title: 'Hepsi bu', text: 'Artık hazırsın. Bu turu Ayarlar > Uygulama tanıtımı bölümünden istediğin zaman tekrar izleyebilirsin.' },
+];
+
+async function offerTour() {
+  if (TOUR.active || lsGet('tourOffered', false)) return;
+  lsSet('tourOffered', true);
+  const r = await modal({ title: 'Uygulamayı tanıtalım mı?', text: 'Kısa bir turla tüm özellikleri gösterelim. İstediğin an Geç diyebilirsin. Ayarlar\'dan tekrar izleyebilirsin.',
+    buttons: [{ id: 'go', label: 'Başlat', primary: true }, { id: 'no', label: 'Şimdi değil' }] });
+  if (r.id === 'go') tourStart();
+}
+async function tourStart() {
+  if (TOUR.active) return;
+  const bk = activeBooks()[0];
+  if (!bk) { await modal({ title: 'Önce bir kitap ekle', text: 'Tur, eklediğin bir kitap üzerinde yapılır. + ile bir PDF ekle, sonra tekrar dene.' }); return; }
+  if (S.cur) await closeBook();
+  Object.assign(TOUR, { active: true, i: -1, bookId: bk.id, marks: [], timerTouched: false,
+    orig: { pos: bk.pos || 0, progress: bk.progress || 0, lastRead: bk.lastRead || 0, zoom: S.zoom, bright: lsGet('bright', 100), warm: lsGet('warm', 0) } });
+  tourEl = h('div', { id: 'tour' });
+  tourEl.addEventListener('click', e => e.stopPropagation());
+  document.body.append(tourEl);
+  tourGo(0);
+}
+function tourClearTimer() {
+  if (TOUR.timerTouched && T) { T = null; persistT(); clearInterval(tInt); updateFab(); }
+  TOUR.timerTouched = false;
+  $('#timerPanel').hidden = true;
+}
+async function tourGo(i) {
+  if (!TOUR.active) return;
+  clearTimeout(TOUR.notifyT); clearTimeout(TOUR.placeT);
+  const prev = TOUR_STEPS[TOUR.i];
+  if (prev && prev.exit) prev.exit();
+  if (i < 0) i = 0;
+  if (i >= TOUR_STEPS.length) { tourEnd(); return; }
+  const st = TOUR_STEPS[i];
+  TOUR.i = i;
+  tourRender(st, false);   // kartı hemen göster, çerçeveyi sonra yerleştir
+  if (st.view === 'reader' && !S.cur) await openBook(TOUR.bookId);
+  if (st.view === 'lib' && S.cur) await closeBook();
+  if (!TOUR.active || TOUR.i !== i) return;
+  if (st.view === 'reader') { if (st.bars === true) showBars(false); else if (st.bars === false) hideBars(); }
+  if (st.view === 'lib') $('#libScroll').scrollTop = 0;
+  if (!st.pre) { $('#timerPanel').hidden = true; if (!(st.target && st.wait === 'bright')) $('#brightPanel').hidden = true; }
+  if (st.pre) st.pre();
+  TOUR.placeT = setTimeout(() => tourPlace(st), 520);
+}
+function tourRender(st, placed) {
+  const n = TOUR_STEPS.length, last = TOUR.i === n - 1;
+  tourEl.textContent = '';
+  const hole = h('div', { class: 'th' });
+  const bls = [0, 1, 2, 3, 4].map(() => h('div', { class: 'bl' }));
+  const card = h('div', { class: 'tc' },
+    h('div', { class: 'tn' }, h('span', {}, st.end ? '' : (TOUR.i + 1) + ' / ' + (n - 1)), last ? null : h('button', { class: 'tskip', onclick: () => tourEnd() }, 'Geç')),
+    h('div', { class: 'tt' }, st.title),
+    h('div', { class: 'tx' }, typeof st.text === 'function' ? st.text() : st.text),
+    st.tip ? h('div', { class: 'ti' }, 'İpucu: ' + st.tip) : null,
+    st.wait ? h('div', { class: 'td' }, 'Dene, ya da İleri\'ye bas') : null,
+    h('div', { class: 'tb' },
+      TOUR.i > 0 && !last ? h('button', { class: 'btn', onclick: () => tourGo(TOUR.i - 1) }, 'Geri') : null,
+      h('button', { class: 'btn primary', onclick: () => last ? tourEnd() : tourGo(TOUR.i + 1) }, last ? 'Bitir' : 'İleri')));
+  tourEl.append(...bls, hole, card);
+  tourEl._hole = hole; tourEl._bls = bls; tourEl._card = card;
+  // başlangıçta çerçeve yok: tüm ekran kararır
+  hole.style.cssText = 'display:none';
+  bls[0].style.cssText = 'left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.66)';
+  card.style.cssText = 'top:50%;margin-top:-120px';
+}
+function tourPlace(st) {
+  if (!TOUR.active || !tourEl || TOUR_STEPS[TOUR.i] !== st) return;
+  const hole = tourEl._hole, bls = tourEl._bls, card = tourEl._card;
+  const W = window.innerWidth, H = window.innerHeight;
+  let r = null;
+  if (st.target) {
+    const el = st.target();
+    if (el) { r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : el; if (!r.width && !r.height) r = null; }
+  }
+  bls.forEach(b => { b.style.cssText = ''; });
+  if (!r) {
+    hole.style.cssText = 'display:none';
+    bls[0].style.cssText = 'left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.66)';
+    card.style.cssText = 'top:50%;margin-top:-120px';
+    return;
+  }
+  const pad = st.target && r.left === 22 && r.width === W - 44 ? 0 : 7;
+  const x0 = Math.max(0, r.left - pad), y0 = Math.max(0, r.top - pad), x1 = Math.min(W, r.left + r.width + pad), y1 = Math.min(H, r.top + r.height + pad);
+  hole.style.cssText = 'left:' + x0 + 'px;top:' + y0 + 'px;width:' + (x1 - x0) + 'px;height:' + (y1 - y0) + 'px';
+  // dört engel: delik dışı tıklamaları yutar; etkileşimli adımda delik açık kalır
+  bls[0].style.cssText = 'left:0;top:0;right:0;height:' + y0 + 'px';
+  bls[1].style.cssText = 'left:0;top:' + y1 + 'px;right:0;bottom:0';
+  bls[2].style.cssText = 'left:0;top:' + y0 + 'px;width:' + x0 + 'px;height:' + (y1 - y0) + 'px';
+  bls[3].style.cssText = 'left:' + x1 + 'px;top:' + y0 + 'px;right:0;height:' + (y1 - y0) + 'px';
+  if (!st.wait) bls[4].style.cssText = 'left:' + x0 + 'px;top:' + y0 + 'px;width:' + (x1 - x0) + 'px;height:' + (y1 - y0) + 'px';
+  const mid = (y0 + y1) / 2;
+  card.style.cssText = mid > H / 2 ? 'top:calc(env(safe-area-inset-top) + 12px)' : 'bottom:calc(env(safe-area-inset-bottom) + 12px)';
+}
+window.addEventListener('resize', () => { if (TOUR.active) { const st = TOUR_STEPS[TOUR.i]; setTimeout(() => tourPlace(st), 300); } });
+function tourEnd() {
+  if (!TOUR.active) return;
+  clearTimeout(TOUR.notifyT); clearTimeout(TOUR.placeT);
+  const prev = TOUR_STEPS[TOUR.i]; if (prev && prev.exit) prev.exit();
+  const o = TOUR.orig, id = TOUR.bookId;
+  TOUR.active = false;
+  tourClearTimer();
+  // denemeleri geri al: yer imi, zoom, parlaklık, konum
+  (async () => {
+    for (const mid of TOUR.marks) { try { await DB.del('bookmarks', mid); } catch (e) {} }
+    if (S.cur) S.bookmarks = S.bookmarks.filter(m => !TOUR.marks.includes(m.id));
+    TOUR.marks = [];
+    lsSet('bright', o.bright); lsSet('warm', o.warm); applyBright();
+    if (S.cur) { const el = sc(); zoomTo(o.zoom, el.clientWidth / 2, el.clientHeight / 2); } else { S.zoom = o.zoom; lsSet('zoom', o.zoom); }
+    S.fit = null;
+    const bk = S.books.find(b => b.id === id);
+    if (bk) {
+      bk.pos = o.pos; bk.progress = o.progress; bk.lastRead = o.lastRead;
+      lsSet('pos_' + id, { pos: o.pos, t: Date.now() });
+      await DB.put('books', bk);
+      if (S.cur && S.cur.id === id) { scrollToPos(o.pos); S.pos = o.pos; updateUI(); }
+    }
+    S.libQuery = ''; $('#libSearch').value = '';
+    if (!S.cur) renderLibrary(); else updateUI();
+    if (S.cur) updateFab();
+  })();
+  lsSet('tourDone', true);
+  if (tourEl) { const el = tourEl; tourEl = null; el.style.transition = 'opacity .3s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }
 }
 
 async function init() {

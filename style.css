@@ -212,3 +212,20 @@ h4.sec{margin:22px 0 6px 14px;font-size:13px;text-transform:uppercase;letter-spa
   color:var(--text);padding:10px 18px;border-radius:99px;font-size:14px;font-weight:500;max-width:88%;text-align:center;box-shadow:0 4px 20px rgba(0,0,0,.25);animation:drop .45s var(--spring) both}
 @keyframes drop{from{opacity:0;transform:translate(-50%,-30px)}to{opacity:1;transform:translate(-50%,0)}}
 @media (prefers-reduced-motion: reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* --- tanıtım turu --- */
+#tour{position:fixed;inset:0;z-index:90;pointer-events:none}
+#tour .bl{position:absolute;pointer-events:auto;background:transparent}
+#tour .th{position:absolute;border-radius:14px;box-shadow:0 0 0 9999px rgba(0,0,0,.66);outline:2px solid var(--accent);outline-offset:0;pointer-events:none;
+  transition:left .5s var(--spring),top .5s var(--spring),width .5s var(--spring),height .5s var(--spring)}
+#tour .tc{position:absolute;left:14px;right:14px;max-width:420px;margin:0 auto;border-radius:20px;padding:16px 16px 14px;pointer-events:auto;color:var(--text);
+  background:var(--glass);-webkit-backdrop-filter:saturate(180%) blur(28px);backdrop-filter:saturate(180%) blur(28px);box-shadow:0 10px 40px rgba(0,0,0,.4);
+  animation:pop .45s var(--spring) both}
+#tour .tn{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);min-height:20px;font-variant-numeric:tabular-nums}
+#tour .tskip{color:var(--accent);font-size:15px;font-weight:500;padding:2px 4px}
+#tour .tt{font-size:20px;font-weight:700;margin:2px 0 4px}
+#tour .tx{font-size:15px;line-height:1.4}
+#tour .ti{font-size:12.5px;color:var(--muted);margin-top:8px;line-height:1.35}
+#tour .td{font-size:12.5px;color:var(--accent);margin-top:8px;font-weight:600}
+#tour .tb{display:flex;gap:8px;margin-top:12px;justify-content:flex-end}
+#tour .tb .btn{padding:10px 20px;min-width:92px}
