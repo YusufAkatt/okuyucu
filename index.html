@@ -7,7 +7,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Okuyucu">
-<meta name="theme-color" content="#1f3f7a">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -19,17 +20,22 @@
 
 <!-- KİTAPLIK -->
 <section id="libView" class="view">
-  <header class="bar">
-    <h1>Kitaplığım</h1>
+  <header class="nav" id="libNav">
+    <span class="spacer"></span>
+    <span class="navtitle" style="position:absolute;left:60px;right:140px">Kitaplığım</span>
+    <button class="ib" id="btnLibSearch" aria-label="Kitap ara"></button>
     <button class="ib" id="btnAdd" aria-label="PDF ekle"></button>
     <button class="ib" id="btnSettings" aria-label="Ayarlar"></button>
   </header>
-  <div id="libBody">
+  <div id="libScroll">
+    <h1 class="ltitle">Kitaplığım</h1>
+    <div id="libSearchRow"><input id="libSearch" type="search" placeholder="Kitap adı ara" autocomplete="off"></div>
+    <div id="goalStrip" hidden></div>
     <div id="grid"></div>
     <div id="empty" hidden>
-      <p>Kitaplığın boş.</p>
-      <button class="btn primary" id="btnAdd2">PDF Ekle</button>
+      <p style="font-size:20px;font-weight:600;margin:0">Kitaplığın boş</p>
       <p class="muted">Dosyalar uygulamasından bir PDF seç.</p>
+      <button class="btn primary" id="btnAdd2">PDF ekle</button>
     </div>
   </div>
 </section>
@@ -37,23 +43,34 @@
 <!-- OKUYUCU -->
 <section id="readerView" class="view" hidden>
   <div id="scroller"><div id="pages"></div></div>
+  <div id="dimmer"></div><div id="warm"></div>
 
-  <header class="bar floating" id="topbar">
-    <button class="ib" id="btnBack" aria-label="Kitaplık"></button>
+  <header class="nav hide" id="topbar">
+    <button class="navback" id="btnBack" aria-label="Kitaplık"><span id="backIcon"></span>Kitaplık</button>
     <h2 id="rTitle"></h2>
     <button class="ib" id="btnSearch" aria-label="Ara"></button>
-    <button class="ib" id="btnMark" aria-label="Yer imi"></button>
-    <button class="ib" id="btnMarks" aria-label="Yer imleri"></button>
-    <button class="ib" id="btnZoomOut" aria-label="Uzaklaştır"></button>
-    <button class="ib" id="btnZoomIn" aria-label="Yakınlaştır"></button>
   </header>
 
-  <footer class="bar floating bottom" id="botbar">
-    <button class="pill" id="btnGoto">1 / 1</button>
-    <input type="range" id="slider" min="1" max="1" value="1" aria-label="Sayfa">
+  <div id="pageHap">1 / 1</div>
+
+  <footer id="botbar" class="hide">
+    <div id="remain"></div>
+    <div class="row">
+      <button class="pill" id="btnGoto">1 / 1</button>
+      <input type="range" id="slider" min="1" max="1" value="1" aria-label="Sayfa">
+    </div>
+    <div class="tools">
+      <button class="ib" id="btnBright" aria-label="Parlaklık"></button>
+      <button class="ib" id="btnMark" aria-label="Yer imi"></button>
+      <button class="ib" id="btnMarks" aria-label="Yer imleri"></button>
+      <button class="ib" id="btnTimer" aria-label="Kronometre"></button>
+    </div>
   </footer>
 
-  <button id="fab" aria-label="Kronometre"></button>
+  <div id="brightPanel" hidden>
+    <label>Parlaklık <span id="brightVal"></span><input type="range" id="brightSlider" min="30" max="100" value="100"></label>
+    <label>Sıcak ton <span id="warmVal"></span><input type="range" id="warmSlider" min="0" max="100" value="0"></label>
+  </div>
   <div id="timerPanel" hidden>
     <div id="tpTime">00:00</div>
     <div id="tpInfo" class="muted"></div>

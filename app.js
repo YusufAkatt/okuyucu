@@ -24,6 +24,7 @@ const ICON = {
   zin: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/>',
   zout: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
 };
 function icon(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -66,36 +67,51 @@ function toast(msg, ms = 2600) {
 }
 function loading(msg) { $('#loadingText').textContent = msg || ''; $('#loading').hidden = !msg; }
 
+/* iOS uyarı kutusu (2 düğme) ya da eylem sayfası (3+ düğme, giriş yok) */
 function modal({ title, text, input, buttons }) {
   return new Promise(res => {
+    const btns = buttons || [{ id: 'ok', label: 'Tamam', primary: true }];
     const ov = h('div', { class: 'overlay' });
-    const box = h('div', { class: 'modalbox' });
     let inp = null;
-    if (title) box.append(h('h3', {}, title));
-    if (text) box.append(h('p', {}, text));
-    if (input) { inp = h('input', Object.assign({ autocomplete: 'off' }, input)); box.append(inp); }
-    const row = h('div', { class: 'row' });
-    (buttons || [{ id: 'ok', label: 'Tamam', primary: true }]).forEach(b => {
-      row.append(h('button', {
-        class: 'btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : ''),
-        onclick: () => { ov.remove(); res({ id: b.id, value: inp ? inp.value : null }); }
-      }, b.label));
-    });
-    box.append(row); ov.append(box);
-    ov.addEventListener('click', e => { if (e.target === ov) { ov.remove(); res({ id: 'cancel', value: null }); } });
+    const done = (id) => { ov.style.transition = 'opacity .2s'; ov.style.opacity = '0'; setTimeout(() => ov.remove(), 200); res({ id, value: inp ? inp.value : null }); };
+    if (!input && btns.length >= 3) {
+      ov.classList.add('sheetmode');
+      const cancel = btns.find(b => b.id === 'cancel');
+      const grp = h('div', { class: 'grp' });
+      if (title || text) grp.append(h('div', { class: 'hd' }, [title, text].filter(Boolean).join('\n')));
+      btns.filter(b => b !== cancel).forEach(b => grp.append(h('button', { class: b.danger ? 'd' : '', onclick: () => done(b.id) }, b.label)));
+      const box = h('div', { class: 'asheet' }, grp);
+      if (cancel) box.append(h('button', { class: 'cancel', onclick: () => done('cancel') }, cancel.label));
+      ov.append(box);
+    } else {
+      const box = h('div', { class: 'alert' });
+      const body = h('div', { class: 'abody' });
+      if (title) body.append(h('h3', {}, title));
+      if (text) body.append(h('p', {}, text));
+      if (input) { inp = h('input', Object.assign({ autocomplete: 'off' }, input)); body.append(inp); }
+      box.append(body);
+      const row = h('div', { class: 'abtns' + (btns.length > 2 ? ' col' : '') });
+      btns.forEach(b => row.append(h('button', { class: (b.primary ? 'p ' : '') + (b.danger ? 'd' : ''), onclick: () => done(b.id) }, b.label)));
+      box.append(row); ov.append(box);
+    }
+    ov.addEventListener('click', e => { if (e.target === ov && !input) done('cancel'); });
     document.body.append(ov);
-    if (inp) setTimeout(() => inp.focus(), 50);
+    if (inp) setTimeout(() => inp.focus(), 80);
   });
 }
+/* iOS gibi sağdan giren sayfa: büyük başlık, kaydırınca cam çubukta küçük başlık */
 function sheet(title, onClose) {
   const el = h('div', { class: 'sheet' });
-  const back = h('button', { class: 'ib', 'aria-label': 'Geri' });
-  setIcon(back, 'back');
-  const close = () => { el.remove(); if (onClose) onClose(); };
+  const back = h('button', { class: 'navback', 'aria-label': 'Geri' });
+  const bi = h('span'); setIcon(bi, 'back'); back.append(bi, 'Geri');
+  const nav = h('header', { class: 'nav' }, back, h('span', { class: 'navtitle' }, title), h('span', { style: 'width:70px' }));
+  const scroll = h('div', { class: 'body' });
+  const body = h('div');
+  scroll.append(h('h1', { class: 'ltitle' }, title), body);
+  scroll.addEventListener('scroll', () => nav.classList.toggle('solid', scroll.scrollTop > 28), { passive: true });
+  const close = () => { el.classList.add('out'); setTimeout(() => { el.remove(); if (onClose) onClose(); }, 280); };
   back.addEventListener('click', close);
-  el.append(h('header', { class: 'bar' }, back, h('h1', {}, title)));
-  const body = h('div', { class: 'body' });
-  el.append(body); document.body.append(el);
+  el.append(scroll, nav); document.body.append(el);
   return { el, body, close };
 }
 
@@ -154,12 +170,67 @@ function activeBooks() {
 }
 function pct(b) { return Math.round((b.finished ? 1 : (b.progress || 0)) * 100); }
 
+/* hız / kalan süre */
+S.sessions = []; S.libQuery = ''; S.bbox = []; S.fit = null; S.wpm = null;
+const trLower = s => s.toLocaleLowerCase('tr');
+function wpmOf(arr) {
+  const a = arr.filter(s => s.words > 0 && s.seconds > 0);
+  const w = a.reduce((x, s) => x + s.words, 0), t = a.reduce((x, s) => x + s.seconds, 0);
+  return t ? w / (t / 60) : null;
+}
+function wpmFor(bookId) { return wpmOf(S.sessions.filter(s => s.bookId === bookId)) || wpmOf(S.sessions); }
+function remainingSec(wc, pos, wpm) {
+  if (!wc || !wpm) return null;
+  const words = wordsBetween(wc, pos, wc.length);
+  return words > 0 ? words / wpm * 60 : null;
+}
+async function loadSessions() { S.sessions = await DB.all('sessions'); S.wpm = S.cur ? wpmFor(S.cur.id) : null; }
+
+/* günlük hedef / seri */
+const dayKey = (d = new Date()) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+let DAILY = lsGet('daily', {});
+let dailyDirty = false;
+function today() { const k = dayKey(); return DAILY[k] || (DAILY[k] = { sec: 0, pg: 0 }); }
+function saveDaily() {
+  if (!dailyDirty) return;
+  const keys = Object.keys(DAILY).sort();
+  while (keys.length > 400) delete DAILY[keys.shift()];
+  lsSet('daily', DAILY); dailyDirty = false;
+}
+function streakDays() {
+  const d = new Date();
+  if (((DAILY[dayKey(d)] || {}).sec || 0) < 60) d.setDate(d.getDate() - 1);
+  let n = 0;
+  while (((DAILY[dayKey(d)] || {}).sec || 0) >= 60) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+const getGoal = () => lsGet('goal', { type: 'sure', value: 30 });
+function renderGoal() {
+  const box = $('#goalStrip');
+  if (!activeBooks().length) { box.hidden = true; return; }
+  const g = getGoal(), t = today();
+  const cur = g.type === 'sure' ? Math.floor(t.sec / 60) : Math.floor(t.pg);
+  const frac = clamp(cur / g.value, 0, 1);
+  const unit = g.type === 'sure' ? 'dk' : 'sayfa';
+  const st = streakDays();
+  box.textContent = '';
+  box.append(h('div', { class: 'gl' },
+    h('span', {}, 'Bugün ' + cur + ' / ' + g.value + ' ' + unit + (frac >= 1 ? ' ✓' : '')),
+    h('span', {}, st > 0 ? '🔥 ' + st + ' gün seri' : 'Seri yok')),
+    h('div', { class: 'gb' }, h('i', { style: 'width:' + Math.round(frac * 100) + '%' })));
+  box.hidden = false;
+}
+
 function renderLibrary() {
   const grid = $('#grid'); grid.textContent = '';
-  const list = activeBooks();
-  $('#empty').hidden = list.length > 0;
+  renderGoal();
+  const all = activeBooks();
+  const q = trLower(S.libQuery.trim());
+  const list = q ? all.filter(b => trLower(b.name).includes(q)) : all;
+  $('#empty').hidden = all.length > 0;
+  if (all.length && !list.length) grid.append(h('p', { class: 'muted', style: 'grid-column:1/-1;text-align:center;padding:30px 0' }, 'Eşleşen kitap yok.'));
   for (const b of list) {
-    const card = h('div', { class: 'card', role: 'button', tabindex: '0', onclick: () => openBook(b.id) });
+    const card = h('div', { class: 'card', role: 'button', tabindex: '0', style: q ? 'animation:none' : 'animation-delay:' + Math.min(list.indexOf(b), 8) * 45 + 'ms', onclick: () => openBook(b.id) });
     card.append(h('img', { class: 'cover', src: b.cover || '', alt: '' }));
     if (b.finished) card.append(h('span', { class: 'badge' }, '✓ Bitti'));
     const more = h('button', { class: 'more', 'aria-label': 'Seçenekler', onclick: e => { e.stopPropagation(); bookMenu(b); } }, '⋯');
@@ -170,7 +241,8 @@ function renderLibrary() {
       h('div', { class: 'prog' }, h('i', { style: 'width:' + pct(b) + '%' })),
       h('div', { class: 's' }, '%' + pct(b) + ' · ' + page + '/' + b.pages + ' sayfa'),
       h('div', { class: 's' }, 'Son okuma: ' + fmtAgo(b.lastRead)),
-      h('div', { class: 's' }, 'Toplam süre: ' + (b.seconds ? fmtDur(b.seconds) : '—'))
+      h('div', { class: 's' }, 'Toplam süre: ' + (b.seconds ? fmtDur(b.seconds) : '—')),
+      (() => { const r = b.finished ? null : remainingSec(b.wc, b.pos || 0, wpmFor(b.id)); return r ? h('div', { class: 's' }, '~' + fmtDur(r) + ' kaldı') : null; })()
     ));
     grid.append(card);
   }
@@ -180,11 +252,24 @@ async function bookMenu(b) {
   const r = await modal({
     title: b.name,
     buttons: [
+      { id: 'det', label: 'Detaylar' },
       { id: 'fin', label: b.finished ? 'Bitti işaretini kaldır' : 'Bitti olarak işaretle' },
       { id: 'del', label: 'Sil (Silinenler\'e taşı)', danger: true },
       { id: 'cancel', label: 'Vazgeç' },
     ]
   });
+  if (r.id === 'det') {
+    const ses = S.sessions.filter(s => s.bookId === b.id);
+    const own = wpmOf(ses), rem = b.finished ? null : remainingSec(b.wc, b.pos || 0, own || wpmOf(S.sessions));
+    await modal({ title: 'Detaylar', text: b.name +
+      '\n\nSayfa: ' + Math.min(b.pages, Math.floor(b.pos || 0) + 1) + ' / ' + b.pages +
+      '\nİlerleme: %' + pct(b) +
+      '\nToplam süre: ' + (b.seconds ? fmtDur(b.seconds) : '—') +
+      '\nKronometre seansı: ' + ses.length +
+      '\nOrtalama hız: ' + (own ? Math.round(own) + ' kelime/dk' : 'henüz kayıt yok') +
+      '\nKalan tahmini: ' + (rem ? '~' + fmtDur(rem) : '—') +
+      '\nEklenme: ' + new Date(b.addedAt).toLocaleDateString('tr-TR') });
+  }
   if (r.id === 'fin') { b.finished = !b.finished; await DB.put('books', b); renderLibrary(); }
   if (r.id === 'del') {
     b.deletedAt = Date.now(); await DB.put('books', b); renderLibrary();
@@ -245,10 +330,15 @@ const sc = () => $('#scroller');
 let barTimer = null;
 function showBars(autoHide) {
   $('#topbar').classList.remove('hide'); $('#botbar').classList.remove('hide');
+  $('#pageHap').classList.add('gone');
   clearTimeout(barTimer);
   if (autoHide) barTimer = setTimeout(hideBars, 3000);
 }
-function hideBars() { $('#topbar').classList.add('hide'); $('#botbar').classList.add('hide'); }
+function hideBars() {
+  $('#topbar').classList.add('hide'); $('#botbar').classList.add('hide');
+  $('#pageHap').classList.remove('gone');
+  $('#timerPanel').hidden = true; $('#brightPanel').hidden = true;
+}
 function toggleBars() { $('#topbar').classList.contains('hide') ? showBars(false) : hideBars(); }
 
 async function openBook(id) {
@@ -267,7 +357,8 @@ async function openBook(id) {
     const token = S.token;
     S.cur = book; S.pdf = pdf; S.n = pdf.numPages;
     S.texts = null; S.wc = book.wc || null; S.textsDone = false; S.textP = null; S.textProg = 0;
-    S.askedEnd = false; S.atEnd = false;
+    S.askedEnd = false; S.atEnd = false; S.bbox = []; S.fit = null; lastPosD = null;
+    S.wpm = wpmFor(id);
     S.bookmarks = await DB.byBook('bookmarks', id);
     $('#rTitle').textContent = book.name;
 
@@ -293,7 +384,7 @@ async function openBook(id) {
     scrollToPos(S.pos);
     book.lastRead = Date.now(); DB.put('books', book);
     updateUI();
-    showBars(true);
+    hideBars();
     updateFab();
     wake();
     setTimeout(() => { if (token === S.token) ensureText(); }, 1500);
@@ -375,8 +466,7 @@ function unrenderPage(i) {
   rendered.delete(i);
 }
 
-function getPos() {
-  const t = sc().scrollTop;
+function getPos(t = sc().scrollTop) {
   let lo = 0, hi = S.n - 1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (S.tops[m] <= t) lo = m; else hi = m - 1; }
   return lo + clamp((t - S.tops[lo]) / S.hs[lo], 0, 1);
@@ -405,6 +495,7 @@ function onScroll() {
   S.pos = getPos();
   S.atEnd = reachedEnd();
   updateUI();
+  trackPages(S.pos);
   lsSet('pos_' + S.cur.id, { pos: S.pos, t: Date.now() });
   clearTimeout(saveT); saveT = setTimeout(savePos, 600);
   trackTimerPos();
@@ -426,8 +517,12 @@ function savePos() {
 }
 function updateUI() {
   const page = S.atEnd ? S.n : Math.floor(S.pos) + 1;
-  $('#btnGoto').textContent = page + ' / ' + S.n;
+  S.pageLabel = page + ' / ' + S.n;
+  $('#btnGoto').textContent = S.pageLabel;
+  updatePill();
   $('#slider').value = page;
+  const rem = S.wc && S.wpm && !S.cur.finished ? remainingSec(S.wc, S.atEnd ? S.n : S.pos, S.wpm) : null;
+  $('#remain').textContent = rem ? '~' + fmtDur(rem) + ' kaldı' : '';
   const marked = S.bookmarks.some(m => m.page === Math.floor(S.pos));
   $('#btnMark').classList.toggle('on', marked);
 }
@@ -452,33 +547,161 @@ async function closeBook() {
 function gotoPage(i, jump = true) { // i: 0 tabanlı
   i = clamp(i, 0, S.n - 1);
   if (jump) timerJump(i);
+  lastPosD = null;
   scrollToPos(i);
 }
 
 /* zoom */
-function setZoom(z) {
-  z = clamp(Math.round(z * 100) / 100, 1, 4);
-  if (z === S.zoom) return;
-  S.zoom = z; lsSet('zoom', z);
-  relayout();
-  toast('Yakınlaştırma: %' + Math.round(z * 100), 900);
-}
-(function pinch() {
-  let d0 = 0, z0 = 1, live = 0;
-  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+const ZMIN = 1, ZMAX = 5;
+/* nz: yeni zoom; cx,cy: ekranda sabit kalacak nokta (scroller'a göre) */
+function zoomTo(nz, cx, cy) {
+  nz = clamp(Math.round(nz * 1000) / 1000, ZMIN, ZMAX);
   const el = sc();
-  el.addEventListener('touchstart', e => { if (e.touches.length === 2) { d0 = dist(e.touches); z0 = S.zoom; live = 0; } }, { passive: true });
-  el.addEventListener('touchmove', e => {
-    if (e.touches.length === 2 && d0) { e.preventDefault(); live = dist(e.touches) / d0; }
-  }, { passive: false });
-  el.addEventListener('touchend', e => {
-    if (e.touches.length === 0 && d0) { const r = live; d0 = 0; live = 0; if (r) setZoom(z0 * r); }
+  const pages = $('#pages');
+  pages.style.transform = ''; pages.style.willChange = '';
+  if (nz === S.zoom) return;
+  S.fit = null; lastPosD = null;
+  const r = nz / S.zoom;
+  const px = el.scrollLeft + cx;
+  const posC = getPos(el.scrollTop + cy);
+  S.zoom = nz; lsSet('zoom', nz);
+  layout();
+  const i = clamp(Math.floor(posC), 0, S.n - 1), f = posC - i;
+  el.scrollTop = S.tops[i] + f * S.hs[i] - cy;
+  el.scrollLeft = px * r - cx;
+}
+function setZoom(z) {
+  const el = sc();
+  zoomTo(z, el.clientWidth / 2, el.clientHeight / 2);
+  toast('Yakınlaştırma: %' + Math.round(S.zoom * 100), 900);
+}
+/* iki parmakla canlı yakınlaştırma: parmaklar hareket ederken sayfa anında ölçeklenir,
+   parmaklar kalkınca net görüntü yeniden çizilir. */
+(function pinch() {
+  const el = sc(), pages = $('#pages');
+  let d0 = 0, z0 = 1, ratio = 1, c0 = null, px = 0, py = 0, active = false;
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const center = t => {
+    const r = el.getBoundingClientRect();
+    return { x: (t[0].clientX + t[1].clientX) / 2 - r.left, y: (t[0].clientY + t[1].clientY) / 2 - r.top };
+  };
+  el.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) {
+      d0 = dist(e.touches); z0 = S.zoom; ratio = 1; active = true;
+      c0 = center(e.touches);
+      px = el.scrollLeft + c0.x; py = el.scrollTop + c0.y;
+      pages.style.transformOrigin = px + 'px ' + py + 'px';
+      pages.style.willChange = 'transform';
+    }
   }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (e.touches.length === 2 && active) {
+      e.preventDefault();
+      ratio = clamp(dist(e.touches) / d0, ZMIN / z0, ZMAX / z0);
+      const c = center(e.touches);
+      // parmaklar kayarsa sayfa da onlarla kayar
+      pages.style.transform = 'translate(' + (c.x - c0.x) + 'px,' + (c.y - c0.y) + 'px) scale(' + ratio + ')';
+      lastC = c;
+    }
+  }, { passive: false });
+  let lastC = null;
+  const commit = () => {
+    if (!active) return;
+    active = false;
+    const c = lastC || c0;
+    // ölçek: ratio; sayfa ekranda (c0 -> c) kadar kaymış durumda. Son merkez c'ye göre sabitle.
+    const r = ratio;
+    pages.style.transform = ''; pages.style.willChange = '';
+    lastC = null;
+    if (Math.abs(r - 1) < 0.005) return;
+    // c0 altındaki içerik noktası artık c'de görünüyor: zoomTo c0'ı sabitler, sonra c0-c farkını kaydırırız.
+    zoomTo(z0 * r, c0.x, c0.y);
+    el.scrollTop -= (c.y - c0.y);
+    el.scrollLeft -= (c.x - c0.x);
+  };
+  el.addEventListener('touchend', e => { if (e.touches.length < 2) commit(); }, { passive: true });
+  el.addEventListener('touchcancel', commit, { passive: true });
   document.addEventListener('gesturestart', e => e.preventDefault());
+  document.addEventListener('gesturechange', e => e.preventDefault());
 })();
 
-/* dokununca çubuk aç/kapat */
-sc().addEventListener('click', () => toggleBars());
+/* sayfa takibi (günlük sayfa hedefi) */
+let lastPosD = null;
+function trackPages(p) {
+  if (lastPosD != null) { const d = p - lastPosD; if (d > 0 && d < 3) { today().pg += d; dailyDirty = true; } }
+  lastPosD = p;
+}
+
+/* otomatik okuma süresi: kitap açık, ekran görünür, son 2,5 dk içinde dokunma/kaydırma var */
+let lastAct = Date.now(), dTick = 0;
+['scroll', 'touchstart', 'touchmove', 'click'].forEach(ev => sc().addEventListener(ev, () => { lastAct = Date.now(); }, { passive: true }));
+setInterval(() => {
+  if (!S.cur || document.visibilityState !== 'visible') return;
+  if (Date.now() - lastAct < 150000 || (T && T.since)) { today().sec += 1; dailyDirty = true; }
+  if (++dTick % 10 === 0) saveDaily();
+}, 1000);
+
+/* parlaklık + sıcak ton */
+function applyBright() {
+  const b = lsGet('bright', 100), w = lsGet('warm', 0);
+  $('#dimmer').style.background = 'rgba(0,0,0,' + ((100 - b) / 100 * 0.85).toFixed(3) + ')';
+  const warm = $('#warm');
+  warm.style.display = w > 0 ? 'block' : 'none';
+  warm.style.background = 'rgb(255,' + Math.round(255 - w * 0.9) + ',' + Math.round(255 - w * 1.7) + ')';
+  $('#brightVal').textContent = '%' + b; $('#warmVal').textContent = '%' + w;
+  $('#brightSlider').value = b; $('#warmSlider').value = w;
+}
+
+/* sayfadaki metnin yatay sınırları (0..1) */
+async function pageBBox(i) {
+  if (S.bbox[i]) return S.bbox[i];
+  let l = 0.05, r = 0.95;
+  try {
+    const page = await S.pdf.getPage(i + 1);
+    const vp = page.getViewport({ scale: 1 });
+    const tc = await page.getTextContent();
+    const L = [], R = [];
+    for (const it of tc.items) {
+      if (!it.str || !it.str.trim()) continue;
+      const a = vp.convertToViewportPoint(it.transform[4], it.transform[5])[0];
+      const b = vp.convertToViewportPoint(it.transform[4] + it.width, it.transform[5])[0];
+      L.push(Math.min(a, b)); R.push(Math.max(a, b));
+    }
+    if (L.length >= 3) {
+      L.sort((x, y) => x - y); R.sort((x, y) => x - y);
+      l = L[Math.floor(L.length * 0.03)] / vp.width - 0.015;
+      r = R[Math.ceil(R.length * 0.97) - 1] / vp.width + 0.015;
+    }
+  } catch (e) {}
+  l = clamp(l, 0, 1); r = clamp(r, 0, 1);
+  if (r - l < 0.3) { l = 0.05; r = 0.95; }
+  return (S.bbox[i] = { l, r });
+}
+/* çift dokunma: metne sığdır / geri dön */
+async function fitToggle(cx, cy) {
+  const el = sc();
+  if (S.fit) { const z = S.fit.prev; zoomTo(z, cx, cy); return; }
+  if (S.zoom > 1.06) { zoomTo(1, cx, cy); return; }
+  const i = clamp(Math.floor(getPos(el.scrollTop + cy)), 0, S.n - 1);
+  const bb = await pageBBox(i);
+  const nz = clamp(1 / ((bb.r - bb.l) * 1.02), 1, ZMAX);
+  if (nz < 1.06) { toast('Metin zaten sayfayı dolduruyor', 1500); return; }
+  const prev = S.zoom;
+  zoomTo(nz, cx, cy);
+  S.fit = { prev };
+  el.scrollLeft = 8 + (bb.l + bb.r) / 2 * S.ws[i] - el.clientWidth / 2;
+}
+/* dokununca çubuk aç/kapat; çift dokununca sığdır */
+let lastTap = 0, lastX = 0, lastY = 0, tapT = 0;
+sc().addEventListener('click', e => {
+  const bp = $('#brightPanel'); if (!bp.hidden) { bp.hidden = true; return; }
+  const now = Date.now(), r = sc().getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (now - lastTap < 320 && Math.hypot(x - lastX, y - lastY) < 30) {
+    clearTimeout(tapT); lastTap = 0; fitToggle(x, y); return;
+  }
+  lastTap = now; lastX = x; lastY = y;
+  clearTimeout(tapT); tapT = setTimeout(toggleBars, 300);
+});
 
 /* ---------- metin / kelime sayımı ---------- */
 function ensureText() {
@@ -552,12 +775,16 @@ function startTick() {
   tInt = setInterval(() => { updateFab(); if (!$('#timerPanel').hidden) renderPanel(); }, 1000);
 }
 function updateFab() {
-  const f = $('#fab');
+  const f = $('#btnTimer');
   const mine = T && S.cur && T.bookId === S.cur.id;
-  if (mine) {
-    f.textContent = fmtClock(elapsed());
-    f.classList.toggle('paused', !T.since);
-  } else { setIcon(f, 'timer'); f.classList.remove('paused'); }
+  f.textContent = ''; f.append(icon('timer'));
+  f.classList.toggle('run', !!(mine && T.since));
+  if (mine) f.append(h('span', {}, fmtClock(elapsed())));
+  updatePill();
+}
+function updatePill() {
+  const mine = T && S.cur && T.bookId === S.cur.id && T.since;
+  $('#pageHap').textContent = (S.pageLabel || '') + (mine ? '  ·  ' + fmtClock(elapsed()) : '');
 }
 function estWords() {
   if (!T || !S.wc) return null;
@@ -577,8 +804,9 @@ function renderPanel() {
     b.append(h('button', { class: 'btn danger', onclick: () => { $('#timerPanel').hidden = true; finishTimer({}); } }, 'Bitir'));
   }
 }
-$('#fab').addEventListener('click', e => {
+$('#btnTimer').addEventListener('click', e => {
   e.stopPropagation();
+  $('#brightPanel').hidden = true;
   const p = $('#timerPanel'); p.hidden = !p.hidden;
   if (!p.hidden) renderPanel();
 });
@@ -600,7 +828,8 @@ async function finishTimer({ silent }) {
   if (wc) words = Math.round(t.segs.reduce((s, [a, b]) => s + wordsBetween(wc, a, b), 0));
   const wpm = words != null ? Math.round(words / (seconds / 60)) : null;
   const rec = { bookId: t.bookId, bookName: book ? book.name : '?', bookSize: book ? book.size : 0, date: Date.now(), seconds, words, wpm };
-  await DB.put('sessions', rec);
+  rec.id = await DB.put('sessions', rec);
+  S.sessions.push(rec); if (S.cur) S.wpm = wpmFor(S.cur.id);
   if (book) { book.seconds = (book.seconds || 0) + seconds; await DB.put('books', book); }
   if (!silent) {
     await modal({
@@ -623,6 +852,7 @@ async function wake() {
 function releaseWake() { try { wl && wl.release(); } catch (e) {} wl = null; }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
+    saveDaily();
     if (S.cur) { clearTimeout(saveT); savePos(); }
     if (T && T.since) { pauseTimer(); lsSet('timerNote', true); }
   } else {
@@ -723,7 +953,24 @@ function showSettings() {
   const sw = h('div', { class: 'switch' + (lsGet('wake', true) ? ' on' : '') }, h('i'));
   const wrow = h('button', { class: 'item', onclick: () => { const v = !lsGet('wake', true); lsSet('wake', v); sw.classList.toggle('on', v); if (!v) releaseWake(); } },
     h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Ekran açık kalsın')), sw);
-  b.append(wrow);
+  b.append(h('div', { class: 'list' }, wrow));
+
+  b.append(h('h4', { class: 'sec' }, 'Günlük hedef'));
+  const g = getGoal();
+  const seg = h('div', { class: 'seg' });
+  const unit = h('span', { class: 'muted' });
+  const nin = h('input', { type: 'number', inputmode: 'numeric', min: '1', value: String(g.value) });
+  const drawG = () => {
+    unit.textContent = g.type === 'sure' ? 'dakika / gün' : 'sayfa / gün';
+    seg.textContent = '';
+    [['sure', 'Süre'], ['sayfa', 'Sayfa']].forEach(([k, l]) => seg.append(h('button', { class: g.type === k ? 'sel' : '', onclick: () => {
+      g.type = k; g.value = k === 'sure' ? 30 : 20; nin.value = String(g.value); lsSet('goal', g); drawG(); renderGoal();
+    } }, l)));
+  };
+  nin.addEventListener('change', () => { g.value = clamp(parseInt(nin.value, 10) || 1, 1, 2000); nin.value = String(g.value); lsSet('goal', g); renderGoal(); });
+  drawG();
+  b.append(seg, h('div', { class: 'numrow' }, nin, unit));
+  b.append(h('p', { class: 'muted' }, 'Kitap açıkken ve ekrana dokunuyorken süre kendiliğinden sayılır. Günde en az 1 dk okuyunca seri artar.'));
 
   b.append(h('h4', { class: 'sec' }, 'Kayıtlar'));
   const list = h('div', { class: 'list' });
@@ -736,6 +983,30 @@ function showSettings() {
   l2.append(h('button', { class: 'item', onclick: doBackup }, h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Yedekle'), h('div', { class: 'l2' }, 'Sayfa konumları, yer imleri ve okuma geçmişi. PDF\'ler dahil değil. Paylaş menüsünden Drive\'a kaydedebilirsin.'))));
   l2.append(h('button', { class: 'item', onclick: () => $('#restoreInput').click() }, h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Yedeği geri yükle'), h('div', { class: 'l2' }, 'Önce PDF\'leri tekrar ekle, sonra yedeği yükle. Eşleşme dosya adı ve boyutuna göre yapılır.'))));
   b.append(l2);
+
+  b.append(h('h4', { class: 'sec' }, 'Yedek hatırlatması'));
+  const fseg = h('div', { class: 'seg' });
+  const drawF = () => {
+    fseg.textContent = '';
+    [['hafta', 'Haftalık'], ['ay', 'Aylık'], ['kapali', 'Kapalı']].forEach(([k, l]) => fseg.append(h('button', { class: lsGet('backupFreq', 'hafta') === k ? 'sel' : '', onclick: () => { lsSet('backupFreq', k); drawF(); } }, l)));
+  };
+  drawF(); b.append(fseg);
+  const lb = lsGet('lastBackup', 0);
+  b.append(h('p', { class: 'muted' }, 'Son yedek: ' + (lb ? new Date(lb).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' }) : 'henüz yok')));
+
+  b.append(h('h4', { class: 'sec' }, 'Google Drive otomatik yedek (deneysel)'));
+  b.append(h('p', { class: 'muted' }, 'Google Cloud\'dan aldığın OAuth istemci kimliğini yapıştır. Yedek, Drive\'da "okuyucu-yedek.json" dosyasına yazılır. iPhone\'da giriş penceresi çalışmayabilir. Çalışmazsa yukarıdaki hatırlatmayı kullan.'));
+  const cid = h('input', { class: 'field', type: 'text', placeholder: '....apps.googleusercontent.com', value: lsGet('driveClientId', ''), autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  cid.addEventListener('change', () => { lsSet('driveClientId', cid.value.trim()); });
+  const dstat = h('p', { class: 'muted' }, lsGet('driveStatus', 'Bağlı değil.'));
+  const asw = h('div', { class: 'switch' + (lsGet('driveAuto', false) ? ' on' : '') }, h('i'));
+  b.append(cid,
+    h('div', { class: 'list', style: 'margin-top:10px' },
+      h('button', { class: 'item', onclick: async () => { lsSet('driveClientId', cid.value.trim()); dstat.textContent = 'Bağlanıyor…'; await driveBackup(true); dstat.textContent = lsGet('driveStatus', ''); } },
+        h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Drive\'a bağlan ve şimdi yedekle'))),
+      h('button', { class: 'item', onclick: () => { const v = !lsGet('driveAuto', false); lsSet('driveAuto', v); asw.classList.toggle('on', v); } },
+        h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Uygulama açılınca otomatik yedekle'), h('div', { class: 'l2' }, 'Günde en fazla bir kez dener.')), asw)),
+    dstat);
 }
 
 async function showHistory() {
@@ -752,7 +1023,7 @@ async function showHistory() {
   ses.forEach(s => list.append(h('div', { class: 'item' }, h('div', { class: 'grow' },
     h('div', { class: 'l1' }, s.bookName),
     h('div', { class: 'l2' }, new Date(s.date).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' }) + ' · ' + fmtDur(s.seconds) + ' · ' + (s.words != null ? s.words + ' kelime' : 'kelime yok') + (s.wpm != null ? ' · ' + s.wpm + ' kelime/dk' : ''))),
-    h('button', { class: 'btn danger', onclick: async e => { await DB.del('sessions', s.id); sh.close(); showHistory(); } }, 'Sil'))));
+    h('button', { class: 'btn danger', onclick: async e => { await DB.del('sessions', s.id); S.sessions = S.sessions.filter(x => x.id !== s.id); sh.close(); showHistory(); } }, 'Sil'))));
   sh.body.append(list);
 }
 
@@ -779,21 +1050,96 @@ function showTrash() {
 }
 
 /* yedek */
-async function doBackup() {
+async function buildBackup() {
   const books = [];
   for (const b of S.books) {
     const bm = await DB.byBook('bookmarks', b.id);
     books.push({ name: b.name, size: b.size, pages: b.pages, pos: b.pos, progress: b.progress, lastRead: b.lastRead, seconds: b.seconds, finished: b.finished, deleted: !!b.deletedAt, bookmarks: bm.map(m => ({ page: m.page, date: m.date })) });
   }
   const sessions = (await DB.all('sessions')).map(s => ({ bookName: s.bookName, bookSize: s.bookSize, date: s.date, seconds: s.seconds, words: s.words, wpm: s.wpm }));
-  const json = JSON.stringify({ app: 'kitap-okuyucu', version: 1, date: Date.now(), books, sessions });
+  saveDaily();
+  return JSON.stringify({ app: 'kitap-okuyucu', version: 2, date: Date.now(), books, sessions, daily: DAILY, goal: getGoal() });
+}
+async function doBackup() {
+  const json = await buildBackup();
   const fname = 'okuyucu-yedek-' + new Date().toISOString().slice(0, 10) + '.json';
   const file = new File([json], fname, { type: 'application/json' });
   try {
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: fname }); return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: fname });
+      lsSet('lastBackup', Date.now()); return;
+    }
   } catch (e) { if (e && e.name === 'AbortError') return; }
   const a = h('a', { href: URL.createObjectURL(file), download: fname });
   document.body.append(a); a.click(); a.remove();
+  lsSet('lastBackup', Date.now());
+}
+/* hatırlatma */
+async function maybeBackupReminder() {
+  const f = lsGet('backupFreq', 'hafta');
+  if (f === 'kapali' || !S.books.length) return;
+  const period = (f === 'ay' ? 30 : 7) * 864e5;
+  const last = lsGet('lastBackup', 0) || lsGet('firstRun', Date.now());
+  if (Date.now() - last < period || Date.now() < lsGet('backupSnooze', 0)) return;
+  const r = await modal({ title: 'Yedek zamanı', text: 'Son yedeğinden bu yana ' + Math.floor((Date.now() - last) / 864e5) + ' gün geçti. Yedeği Drive\'a kaydetmek ister misin?',
+    buttons: [{ id: 'now', label: 'Şimdi yedekle', primary: true }, { id: 'later', label: 'Yarın hatırlat' }] });
+  if (r.id === 'now') doBackup(); else lsSet('backupSnooze', Date.now() + 864e5);
+}
+
+/* Google Drive (deneysel) */
+let gsiP = null, gTok = null;
+function loadGsi() {
+  if (gsiP) return gsiP;
+  gsiP = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.onload = res; s.onerror = () => { gsiP = null; rej(new Error('Google giriş betiği yüklenemedi (internet?)')); };
+    document.head.append(s);
+  });
+  return gsiP;
+}
+function driveToken(interactive) {
+  return new Promise(async (res, rej) => {
+    if (gTok && gTok.exp > Date.now() + 60000) return res(gTok.t);
+    const cid = lsGet('driveClientId', '');
+    if (!cid) return rej(new Error('İstemci kimliği girilmemiş'));
+    try { await loadGsi(); } catch (e) { return rej(e); }
+    const to = setTimeout(() => rej(new Error('Giriş zaman aşımı')), 60000);
+    const tc = google.accounts.oauth2.initTokenClient({
+      client_id: cid, scope: 'https://www.googleapis.com/auth/drive.file',
+      callback: r => { clearTimeout(to); if (r.error) rej(new Error(r.error)); else { gTok = { t: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 }; res(gTok.t); } },
+      error_callback: e => { clearTimeout(to); rej(new Error((e && e.type) || 'giriş iptal edildi')); },
+    });
+    tc.requestAccessToken({ prompt: interactive ? '' : 'none' });
+  });
+}
+async function driveBackup(interactive) {
+  try {
+    const tok = await driveToken(interactive);
+    const json = await buildBackup();
+    const name = 'okuyucu-yedek.json', auth = { Authorization: 'Bearer ' + tok };
+    let r = await fetch('https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent("name='" + name + "' and trashed=false") + '&fields=files(id)', { headers: auth });
+    if (!r.ok) throw new Error('Drive listeleme hatası ' + r.status);
+    const id = ((await r.json()).files || [])[0];
+    const bd = 'okuyucu' + uid();
+    const body = '--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ name, mimeType: 'application/json' }) +
+      '\r\n--' + bd + '\r\nContent-Type: application/json\r\n\r\n' + json + '\r\n--' + bd + '--';
+    const url = 'https://www.googleapis.com/upload/drive/v3/files' + (id ? '/' + id.id : '') + '?uploadType=multipart';
+    r = await fetch(url, { method: id ? 'PATCH' : 'POST', headers: Object.assign({ 'Content-Type': 'multipart/related; boundary=' + bd }, auth), body });
+    if (!r.ok) throw new Error('Drive yükleme hatası ' + r.status);
+    const now = Date.now();
+    lsSet('lastBackup', now); lsSet('lastDrive', now);
+    lsSet('driveStatus', 'Son Drive yedeği: ' + new Date(now).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' }));
+    return true;
+  } catch (e) {
+    lsSet('driveStatus', 'Drive yedeği başarısız: ' + (e.message || e) + (interactive ? '' : ' (Ayarlar\'dan elle bağlan.)'));
+    return false;
+  }
+}
+function maybeDriveAuto() {
+  if (!lsGet('driveAuto', false) || !lsGet('driveClientId', '') || !S.books.length) return;
+  if (Date.now() - lsGet('lastDrive', 0) < 20 * 36e5) return;
+  driveBackup(false);
 }
 async function doRestore(file) {
   try {
@@ -816,6 +1162,12 @@ async function doRestore(file) {
       const b = S.books.find(x => x.name === s.bookName && x.size === s.bookSize);
       await DB.put('sessions', Object.assign({}, s, { bookId: b ? b.id : null })); ns++;
     }
+    for (const k in (data.daily || {})) {
+      const d = data.daily[k], c = DAILY[k] || (DAILY[k] = { sec: 0, pg: 0 });
+      c.sec = Math.max(c.sec, d.sec || 0); c.pg = Math.max(c.pg, d.pg || 0); dailyDirty = true;
+    }
+    if (data.goal && data.goal.value) lsSet('goal', data.goal);
+    saveDaily(); await loadSessions();
     renderLibrary();
     await modal({ title: 'Yedek yüklendi', text: matched + ' kitap eşleşti, ' + ns + ' okuma kaydı eklendi.' + (missing ? '\n' + missing + ' kitap kitaplıkta yok. O PDF\'leri ekleyip yedeği tekrar yükle.' : '') });
   } catch (e) { await modal({ title: 'Yedek yüklenemedi', text: String(e.message || e) }); }
@@ -824,9 +1176,15 @@ async function doRestore(file) {
 /* ---------- bağlantılar ---------- */
 function wire() {
   setIcon($('#btnAdd'), 'plus'); setIcon($('#btnSettings'), 'gear');
-  setIcon($('#btnBack'), 'back'); setIcon($('#btnSearch'), 'search'); setIcon($('#btnMark'), 'mark');
-  setIcon($('#btnMarks'), 'marks'); setIcon($('#btnZoomOut'), 'zout'); setIcon($('#btnZoomIn'), 'zin');
-  setIcon($('#fab'), 'timer');
+  setIcon($('#btnSearch'), 'search'); setIcon($('#btnMark'), 'mark');
+  setIcon($('#btnMarks'), 'marks'); setIcon($('#btnBright'), 'sun'); setIcon($('#btnLibSearch'), 'search');
+  $('#backIcon').append(icon('back')); updateFab();
+  $('#btnLibSearch').addEventListener('click', () => { $('#libScroll').scrollTo({ top: 0, behavior: 'smooth' }); setTimeout(() => $('#libSearch').focus(), 250); });
+  $('#libSearch').addEventListener('input', e => { S.libQuery = e.target.value; renderLibrary(); });
+  $('#libScroll').addEventListener('scroll', e => $('#libNav').classList.toggle('solid', e.target.scrollTop > 40), { passive: true });
+  $('#btnBright').addEventListener('click', e => { e.stopPropagation(); $('#timerPanel').hidden = true; const p = $('#brightPanel'); p.hidden = !p.hidden; clearTimeout(barTimer); });
+  $('#brightSlider').addEventListener('input', e => { lsSet('bright', +e.target.value); applyBright(); });
+  $('#warmSlider').addEventListener('input', e => { lsSet('warm', +e.target.value); applyBright(); });
   const pick = () => $('#fileInput').click();
   $('#btnAdd').addEventListener('click', pick);
   $('#btnAdd2').addEventListener('click', pick);
@@ -837,8 +1195,6 @@ function wire() {
   $('#btnSearch').addEventListener('click', showSearch);
   $('#btnMark').addEventListener('click', toggleMark);
   $('#btnMarks').addEventListener('click', showMarks);
-  $('#btnZoomIn').addEventListener('click', () => setZoom(S.zoom + 0.25));
-  $('#btnZoomOut').addEventListener('click', () => setZoom(S.zoom - 0.25));
   $('#btnGoto').addEventListener('click', async () => {
     const r = await modal({ title: 'Sayfaya git', text: '1 – ' + S.n, input: { type: 'number', inputmode: 'numeric', min: '1', max: String(S.n), placeholder: 'Sayfa numarası' },
       buttons: [{ id: 'go', label: 'Git', primary: true }, { id: 'cancel', label: 'Vazgeç' }] });
@@ -850,7 +1206,7 @@ function wire() {
   sl.addEventListener('change', () => gotoPage(+sl.value - 1));
   document.addEventListener('click', e => {
     const p = $('#timerPanel');
-    if (!p.hidden && !p.contains(e.target) && e.target !== $('#fab')) p.hidden = true;
+    if (!p.hidden && e.target.isConnected && !p.contains(e.target) && !$('#btnTimer').contains(e.target)) p.hidden = true;
   });
 }
 
@@ -863,7 +1219,11 @@ async function init() {
   }
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
   await loadBooks();
+  await loadSessions();
+  if (!lsGet('firstRun', 0)) lsSet('firstRun', Date.now());
+  applyBright();
   renderLibrary();
+  setTimeout(() => { maybeBackupReminder(); maybeDriveAuto(); }, 1500);
   if (T) { if (T.since) { T.acc += Date.now() - T.since; T.since = null; T.segs.push([T.startPos, T.maxPos]); persistT(); } }
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});

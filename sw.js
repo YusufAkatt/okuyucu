@@ -1,4 +1,4 @@
-const CACHE = 'okuyucu-v1';
+const CACHE = 'okuyucu-v3';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'pdf.min.js', 'pdf.worker.min.js',
   'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
