@@ -589,7 +589,7 @@ async function openBook(id) {
 }
 
 function buildPages() {
-  const box = $('#pages'); box.textContent = '';
+  const box = $('#pages'); box.textContent = ''; box.style.transform = ''; S.fitX = 0;
   rendered.clear();
   if (IO) IO.disconnect();
   IO = new IntersectionObserver(es => {
@@ -632,6 +632,7 @@ function layout() {
 function relayout() {
   if (!S.cur) return;
   const p = S.pos;
+  S.fit = null; S.fitX = 0; $('#pages').style.transform = '';
   layout();
   scrollToPos(p);
 }
@@ -765,11 +766,12 @@ function zoomTo(nz, cx, cy) {
   nz = clamp(Math.round(nz * 1000) / 1000, ZMIN, ZMAX);
   const el = sc();
   const pages = $('#pages');
+  const shift = S.fitX || 0;                  // metne sığdır kipinde sayfa CSS ile yatay kaydırılmış durumda
   pages.style.transform = ''; pages.style.willChange = '';
-  if (nz === S.zoom) return;
-  S.fit = null; lastPosD = null;
+  if (nz === S.zoom) { if (S.fit) pages.style.transform = 'translateX(' + (-shift) + 'px)'; return; }
+  S.fit = null; S.fitX = 0; lastPosD = null;
   const r = nz / S.zoom;
-  const px = el.scrollLeft + cx;
+  const px = el.scrollLeft + cx + shift;
   const posC = getPos(el.scrollTop + cy);
   S.zoom = nz; lsSet('zoom', nz);
   layout();
@@ -939,7 +941,11 @@ async function fitToggle(cx, cy) {
   zoomTo(nz, cx, cy);
   S.fit = { prev };
   applyScrollMode();   // yatay kaydırma tamamen kapanır
-  el.scrollLeft = 8 + (bb.l + bb.r) / 2 * S.ws[i] - el.clientWidth / 2;
+  // metni ortalamak için scrollLeft kullanma (iOS dikey kaydırmada sıfırlıyor): sayfayı CSS ile kaydır
+  const maxX = Math.max(0, el.scrollWidth - el.clientWidth);
+  S.fitX = clamp(8 + (bb.l + bb.r) / 2 * S.ws[i] - el.clientWidth / 2, 0, maxX);
+  el.scrollLeft = 0;
+  $('#pages').style.transform = 'translateX(' + (-S.fitX) + 'px)';
   tourNotify('fit');
 }
 /* dokununca çubuk aç/kapat; çift dokununca sığdır */
