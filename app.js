@@ -1335,9 +1335,9 @@ async function buildBackup() {
   }
   const sessions = (await DB.all('sessions')).map(s => ({ bookName: s.bookName, bookSize: s.bookSize, date: s.date, seconds: s.seconds, words: s.words, wpm: s.wpm }));
   saveDaily();
-  return JSON.stringify({ app: 'kitap-okuyucu', version: 3, date: Date.now(), books, sessions, daily: DAILY, goal: getGoal(),
-    ach: { earned: getAch().earned }, bestStreak: lsGet('bestStreak', 0),
-    prefs: { theme: lsGet('theme', 'mavi'), bright: lsGet('bright', 100), warm: lsGet('warm', 0), achSound: lsGet('achSound', true), wake: lsGet('wake', true), backupFreq: lsGet('backupFreq', 'hafta'), zoom: lsGet('zoom', 1), tourDone: lsGet('tourDone', false), tourOffered: lsGet('tourOffered', false), driveAuto: driveAutoOn() } });
+  return JSON.stringify({ app: 'kitap-okuyucu', version: 4, date: Date.now(), books, sessions, daily: DAILY, goal: getGoal(),
+    ach: { earned: getAch().earned, pending: getAch().pending || [] }, bestStreak: lsGet('bestStreak', 0),
+    prefs: { theme: lsGet('theme', 'mavi'), bright: lsGet('bright', 100), warm: lsGet('warm', 0), achSound: lsGet('achSound', true), wake: lsGet('wake', true), backupFreq: lsGet('backupFreq', 'hafta'), zoom: lsGet('zoom', 1), tourDone: lsGet('tourDone', false), tourOffered: lsGet('tourOffered', false), driveAuto: driveAutoOn(), firstRun: lsGet('firstRun', null), driveClientId: lsGet('driveClientId', '') } });
 }
 async function doBackup() {
   const json = await buildBackup();
@@ -1516,8 +1516,10 @@ async function applyBackup(data) {
     c.sec = Math.max(c.sec, d.sec || 0); c.pg = Math.max(c.pg, d.pg || 0); dailyDirty = true;
   }
   if (data.goal && data.goal.value) lsSet('goal', data.goal);
-  if (data.ach && data.ach.earned) { const A = getAch(); for (const m in data.ach.earned) if (!A.earned[m]) A.earned[m] = data.ach.earned[m]; lsSet('ach', A); }
+  if (data.ach && data.ach.earned) { const A = getAch(); for (const m in data.ach.earned) if (!A.earned[m]) A.earned[m] = data.ach.earned[m]; for (const m of data.ach.pending || []) if (!A.pending.includes(m)) A.pending.push(m); lsSet('ach', A); }
   if (data.bestStreak > lsGet('bestStreak', 0)) lsSet('bestStreak', data.bestStreak);
+  if (data.prefs && data.prefs.firstRun) { const f0 = lsGet('firstRun', 0); if (!f0 || data.prefs.firstRun < f0) lsSet('firstRun', data.prefs.firstRun); }
+  if (data.prefs && data.prefs.driveClientId && !lsGet('driveClientId', '')) lsSet('driveClientId', data.prefs.driveClientId);
   if (data.prefs) { for (const k of ['theme', 'bright', 'warm', 'achSound', 'wake', 'backupFreq', 'zoom', 'tourDone', 'tourOffered', 'driveAuto']) if (data.prefs[k] !== undefined) lsSet(k, data.prefs[k]); S.zoom = lsGet('zoom', 1); applyTheme(); applyBright(); }
   saveDaily(); await loadSessions();
   renderLibrary();
