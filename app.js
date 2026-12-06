@@ -1229,6 +1229,19 @@ function showSettings() {
       h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Başarı sesi'), h('div', { class: 'l2' }, 'iPhone sessiz moddaysa ses çalmaz.')), asw2)));
   b.append(h('p', { class: 'muted' }, 'Kitap açıkken ve ekrana dokunuyorken süre kendiliğinden sayılır. Günde en az 1 dk okuyunca seri artar.'));
 
+  b.append(h('h4', { class: 'sec' }, 'Sürüm'));
+  const vl = h('div', { class: 'l2' }, 'Okunuyor…');
+  const drawV = async () => { const v = await swVersion(); vl.textContent = v ? 'Sürüm ' + v : 'Sürüm bilinmiyor (çevrimdışı önbellek yok)'; };
+  drawV();
+  b.append(h('div', { class: 'list' },
+    h('button', { class: 'item', onclick: async () => {
+      if (!swReg) return toast('Güncelleme bu ortamda kapalı');
+      vl.textContent = 'Denetleniyor…';
+      try { await swReg.update(); } catch (e) {}
+      if (swReg.waiting || swReg.installing) { vl.textContent = 'Yeni sürüm bulundu'; if (swReg.waiting) showUpdateBanner(swReg.waiting); }
+      else { await drawV(); toast('Güncel sürümdesin'); }
+    } }, h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Güncellemeyi denetle'), vl), '›')));
+
   b.append(h('h4', { class: 'sec' }, 'Yardım'));
   b.append(h('div', { class: 'list' },
     h('button', { class: 'item', onclick: () => { document.querySelectorAll('.sheet').forEach(s => s.remove()); tourStart(); } },
@@ -1773,7 +1786,53 @@ async function init() {
   setTimeout(() => { if (achBusy) return; if (driveAutoOn()) maybeDriveDaily(); else maybeBackupReminder(); }, 1800);
   if (T) { if (T.since) { T.acc += Date.now() - T.since; T.since = null; T.segs.push([T.startPos, T.maxPos]); persistT(); } }
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    setupUpdates();
   }
+}
+
+/* ---------- güncelleme akışı ---------- */
+let swReg = null, updateShown = false, userWantsUpdate = false;
+function swVersion() {
+  return new Promise(res => {
+    const sw = navigator.serviceWorker.controller || (swReg && swReg.active);
+    if (!sw) return res(null);
+    const ch = new MessageChannel();
+    ch.port1.onmessage = e => res(e.data);
+    sw.postMessage({ type: 'GET_VERSION' }, [ch.port2]);
+    setTimeout(() => res(null), 1500);
+  });
+}
+function showUpdateBanner(worker) {
+  if (updateShown) return;
+  updateShown = true;
+  const bar = h('div', { id: 'updateBar' }, h('span', {}, 'Yeni sürüm hazır'),
+    h('button', { onclick: () => { userWantsUpdate = true; bar.querySelector('button').disabled = true; worker.postMessage({ type: 'SKIP_WAITING' }); } }, 'Yenile'),
+    h('button', { class: 'x', 'aria-label': 'Sonra', onclick: () => { bar.remove(); updateShown = false; } }, '×'));
+  document.body.append(bar);
+}
+function setupUpdates() {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // İlk kurulumda yeniden yükleme yok; sadece güncellemede.
+    if (!(hadController || userWantsUpdate) || reloading) return;
+    reloading = true; location.reload();
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    swReg = reg;
+    const watch = w => w && w.addEventListener('statechange', () => {
+      if (w.state === 'installed' && navigator.serviceWorker.controller) showUpdateBanner(w);
+    });
+    if (reg.waiting && navigator.serviceWorker.controller) showUpdateBanner(reg.waiting);
+    watch(reg.installing);
+    reg.addEventListener('updatefound', () => watch(reg.installing));
+    // iPhone'da ana ekran uygulaması arka plandan dönünce sayfa yenilenmez; elle güncelleme denetle.
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    window.addEventListener('focus', check);
+    window.addEventListener('online', check);
+    setInterval(check, 30 * 60 * 1000);
+    check();
+  }).catch(() => {});
 }
 init();
