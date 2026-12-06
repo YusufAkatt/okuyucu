@@ -546,6 +546,8 @@ async function openBook(id) {
     S.token++;
     const token = S.token;
     S.cur = book; S.pdf = pdf; S.n = pdf.numPages;
+    // konum geri yüklenene kadar kaydetme: yükleme sırasında geri/gizlenme olursa eski S.pos kitabın kaldığı yerin üstüne yazılmasın
+    S.posReady = false; S.pos = book.pos || 0;
     S.texts = null; S.wc = book.wc || null; S.textsDone = false; S.textP = null; S.textProg = 0;
     S.askedEnd = false; S.atEnd = false; S.bbox = []; S.fit = null; lastPosD = null; S.openedAt = Date.now();
     S.wpm = wpmFor(id);
@@ -572,6 +574,7 @@ async function openBook(id) {
     if (bak && bak.t >= (book.lastRead || 0) && typeof bak.pos === 'number') pos = bak.pos;
     S.pos = clamp(pos, 0, S.n - 0.0001);
     scrollToPos(S.pos);
+    S.posReady = true;
     book.lastRead = Date.now(); DB.put('books', book);
     updateUI();
     hideBars();
@@ -583,7 +586,7 @@ async function openBook(id) {
   } catch (e) {
     console.error(e);
     $('#readerView').hidden = true; $('#libView').hidden = false;
-    S.cur = null;
+    S.cur = null; S.posReady = false;
     await modal({ title: 'Kitap açılamadı', text: String(e && e.message || e) });
   } finally { loading(''); }
 }
@@ -697,7 +700,7 @@ sc().addEventListener('scroll', () => {
 }, { passive: true });
 
 function onScroll() {
-  if (!S.cur || S.tops.length !== S.n) return;
+  if (!S.cur || !S.posReady || S.tops.length !== S.n) return;
   S.pos = getPos();
   S.atEnd = reachedEnd();
   updateUI();
@@ -717,7 +720,7 @@ async function askFinished() {
   if (r.id === 'yes') { b.finished = true; await DB.put('books', b); toast('Kitap "Bitti" olarak işaretlendi'); }
 }
 function savePos() {
-  const b = S.cur; if (!b) return;
+  const b = S.cur; if (!b || !S.posReady) return;
   b.pos = S.pos; b.progress = progressNow(); b.lastRead = Date.now();
   DB.put('books', b).catch(() => {});
 }
@@ -742,7 +745,7 @@ async function closeBook() {
   rendered.forEach((_, i) => unrenderPage(i));
   if (IO) IO.disconnect();
   try { S.pdf.destroy(); } catch (e) {}
-  S.cur = null; S.pdf = null;
+  S.cur = null; S.pdf = null; S.posReady = false;
   releaseWake();
   $('#timerPanel').hidden = true;
   $('#pages').textContent = '';
