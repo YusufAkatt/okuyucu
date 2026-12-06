@@ -20,6 +20,7 @@ const ICON = {
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
   mark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+  pen: '<path d="M4 20h6M14 4l6 6-9 9H5v-6z"/>',
   marks: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   zin: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/>',
   zout: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6"/>',
@@ -688,6 +689,17 @@ function reachedEnd() {
   return e.scrollHeight >= lastBottom && e.scrollTop + e.clientHeight >= e.scrollHeight - 70
     && e.scrollTop + e.clientHeight >= S.tops[li] + S.hs[li] * 0.6;
 }
+/* ekranda en çok görünen sayfa (0 tabanlı). Yer imi ve sayfa etiketi bunu kullanır */
+function visiblePage() {
+  if (!S.n || S.tops.length !== S.n) return Math.floor(S.pos);
+  const e = sc(), top = e.scrollTop, bot = top + e.clientHeight;
+  let best = clamp(Math.floor(S.pos), 0, S.n - 1), bestA = -1;
+  for (let i = best; i < S.n && S.tops[i] < bot; i++) {
+    const a = Math.min(bot, S.tops[i] + S.hs[i]) - Math.max(top, S.tops[i]);
+    if (a > bestA) { bestA = a; best = i; }
+  }
+  return best;
+}
 function progressNow() {
   if (S.atEnd) return 1;
   return S.n > 1 ? clamp(S.pos / (S.n - 1), 0, 1) : 0;
@@ -725,15 +737,16 @@ function savePos() {
   DB.put('books', b).catch(() => {});
 }
 function updateUI() {
-  const page = S.atEnd ? S.n : Math.floor(S.pos) + 1;
+  const page = S.atEnd ? S.n : visiblePage() + 1;
   S.pageLabel = page + ' / ' + S.n;
   $('#btnGoto').textContent = S.pageLabel;
   updatePill();
   $('#slider').value = page;
   const rem = S.wc && S.wpm && !S.cur.finished ? remainingSec(S.wc, S.atEnd ? S.n : S.pos, S.wpm) : null;
   $('#remain').textContent = rem ? '~' + fmtDur(rem) + ' kaldı' : '';
-  const marked = S.bookmarks.some(m => m.page === Math.floor(S.pos));
+  const marked = S.bookmarks.some(m => m.page === (S.atEnd ? S.n - 1 : visiblePage()));
   $('#btnMark').classList.toggle('on', marked);
+  $('#btnHl').hidden = !marked;
 }
 
 async function closeBook() {
@@ -1129,9 +1142,14 @@ window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(rela
 
 /* ---------- yer imi ---------- */
 async function toggleMark() {
-  const page = Math.floor(S.pos);
+  const page = S.atEnd ? S.n - 1 : visiblePage();
   const ex = S.bookmarks.find(m => m.page === page);
-  if (ex) { await DB.del('bookmarks', ex.id); S.bookmarks = S.bookmarks.filter(m => m !== ex); toast('Yer imi kaldırıldı', 1200); }
+  if (ex) {
+    if (ex.hl && ex.hl.length) {
+      const r = await modal({ title: 'Yer imi kaldırılsın mı?', text: 'Bu sayfadaki ' + ex.hl.length + ' vurgu da silinir.', buttons: [{ id: 'y', label: 'Kaldır', danger: true }, { id: 'n', label: 'Vazgeç' }] });
+      if (r.id !== 'y') return;
+    }
+    await DB.del('bookmarks', ex.id); S.bookmarks = S.bookmarks.filter(m => m !== ex); toast('Yer imi kaldırıldı', 1200); }
   else {
     const m = { bookId: S.cur.id, page, date: Date.now() };
     m.id = await DB.put('bookmarks', m); S.bookmarks.push(m);
@@ -1147,17 +1165,157 @@ function showMarks() {
     sh.body.textContent = '';
     const list = h('div', { class: 'list' });
     const arr = S.bookmarks.slice().sort((a, b) => a.page - b.page);
-    if (!arr.length) sh.body.append(h('p', { class: 'muted' }, 'Henüz yer imi yok. Üstteki yer imi simgesine dokun.'));
+    if (!arr.length) sh.body.append(h('p', { class: 'muted' }, 'Henüz yer imi yok. Alttaki yer imi simgesine dokun.'));
     arr.forEach(m => {
       list.append(h('div', { class: 'item' },
-        h('button', { class: 'grow', style: 'text-align:left', onclick: () => { sh.close(); gotoPage(m.page); } },
+        h('button', { class: 'grow', style: 'text-align:left', onclick: () => openPreview(S.cur.id, m.id, { onClose: draw }) },
           h('div', { class: 'l1' }, 'Sayfa ' + (m.page + 1)),
-          h('div', { class: 'l2' }, new Date(m.date).toLocaleDateString('tr-TR'))),
-        h('button', { class: 'btn danger', onclick: async () => { await DB.del('bookmarks', m.id); S.bookmarks = S.bookmarks.filter(x => x !== m); draw(); updateUI(); } }, 'Sil')));
+          h('div', { class: 'l2' }, markInfo(m))),
+        h('button', { class: 'btn danger', onclick: async () => { if (!(await confirmDelMark(m))) return; await DB.del('bookmarks', m.id); S.bookmarks = S.bookmarks.filter(x => x !== m); draw(); updateUI(); } }, 'Sil')));
     });
     sh.body.append(list);
   };
   draw();
+}
+
+/* ---------- yer imi önizleme ve vurgulama ---------- */
+function markInfo(m) {
+  const n = (m.hl || []).length;
+  return new Date(m.date).toLocaleDateString('tr-TR') + (n ? ' · ' + n + ' vurgu' : '');
+}
+async function confirmDelMark(m) {
+  if (!(m.hl && m.hl.length)) return true;
+  const r = await modal({ title: 'Yer imi silinsin mi?', text: 'Bu sayfadaki ' + m.hl.length + ' vurgu da silinir.', buttons: [{ id: 'y', label: 'Sil', danger: true }, { id: 'n', label: 'Vazgeç' }] });
+  return r.id === 'y';
+}
+async function showAllMarks() {
+  const sh = sheet('Yer imlerim');
+  const draw = async () => {
+    sh.body.textContent = '';
+    const books = S.books.filter(b => !b.deletedAt);
+    let any = false;
+    for (const b of books) {
+      const arr = (await DB.byBook('bookmarks', b.id)).sort((x, y) => x.page - y.page);
+      if (!arr.length) continue;
+      any = true;
+      sh.body.append(h('h4', { class: 'sec' }, b.name));
+      const list = h('div', { class: 'list' });
+      arr.forEach(m => list.append(h('div', { class: 'item' },
+        h('button', { class: 'grow', style: 'text-align:left', onclick: () => openPreview(b.id, m.id, { onClose: draw }) },
+          h('div', { class: 'l1' }, 'Sayfa ' + (m.page + 1)), h('div', { class: 'l2' }, markInfo(m))),
+        h('button', { class: 'btn danger', onclick: async () => {
+          if (!(await confirmDelMark(m))) return;
+          await DB.del('bookmarks', m.id);
+          if (S.cur && S.cur.id === b.id) { S.bookmarks = S.bookmarks.filter(x => x.id !== m.id); updateUI(); }
+          draw();
+        } }, 'Sil'))));
+      sh.body.append(list);
+    }
+    if (!any) sh.body.append(h('p', { class: 'muted' }, 'Henüz yer imi yok. Kitap okurken alttaki yer imi simgesine dokun.'));
+  };
+  draw();
+}
+
+/* Sadece yer imli sayfayı gösterir. Okuma konumuna dokunmaz. */
+async function openPreview(bookId, markId, opts = {}) {
+  let m = await DB.get('bookmarks', markId);
+  if (!m) return;
+  let pdf, own = false;
+  loading('Sayfa açılıyor…');
+  try {
+    if (S.cur && S.cur.id === bookId && S.pdf) pdf = S.pdf;
+    else {
+      const f = await DB.get('files', bookId);
+      if (!f) throw new Error('Kitap dosyası bulunamadı');
+      pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await f.blob.arrayBuffer()) }).promise; own = true;
+    }
+  } catch (e) { loading(''); return modal({ title: 'Sayfa açılamadı', text: String(e && e.message || e) }); }
+  loading('');
+
+  const el = h('div', { class: 'sheet pv' });
+  const back = h('button', { class: 'navback', 'aria-label': 'Kapat' }); const bi = h('span'); setIcon(bi, 'back'); back.append(bi, 'Geri');
+  const nav = h('header', { class: 'nav solid' }, back, h('span', { class: 'navtitle' }, 'Sayfa ' + (m.page + 1)), h('span', { style: 'width:70px' }));
+  const scroll = h('div', { class: 'body pvbody' });
+  const pg = h('div', { class: 'pvpage' });
+  const cv = document.createElement('canvas');
+  const hlL = h('div', { class: 'hlLayer' });
+  const tl = h('div', { class: 'textLayer' });
+  pg.append(cv, hlL, tl); scroll.append(pg);
+  const bar = h('div', { class: 'hlbar glass', hidden: '' });
+  const hint = h('div', { class: 'hlhint' }, 'Vurgulamak için yazıya uzun bas ve seç.');
+  const bApply = h('button', { class: 'btn primary' }, 'Vurgula'), bCancel = h('button', { class: 'btn' }, 'Vazgeç');
+  bar.append(bCancel, bApply);
+  el.append(scroll, nav, hint, bar); document.body.append(el);
+
+  let pending = null, closed = false;
+  const drawHl = () => {
+    hlL.textContent = '';
+    (m.hl || []).forEach(x => x.rects.forEach(([l, t, w, hh]) => hlL.append(h('i', { style: `left:${l * 100}%;top:${t * 100}%;width:${w * 100}%;height:${hh * 100}%` }))));
+  };
+  const close = () => {
+    if (closed) return; closed = true;
+    document.removeEventListener('selectionchange', onSel);
+    el.classList.add('out');
+    setTimeout(() => { el.remove(); if (own) { try { pdf.destroy(); } catch (e) {} } if (opts.onClose) opts.onClose(); }, 280);
+  };
+  back.addEventListener('click', close);
+
+  const onSel = () => {
+    const s = getSelection();
+    pending = null;
+    if (s && s.rangeCount && !s.isCollapsed && tl.contains(s.anchorNode) && tl.contains(s.focusNode)) {
+      const pr = pg.getBoundingClientRect(), rects = [];
+      for (const r of s.getRangeAt(0).getClientRects()) {
+        if (r.width < 2 || r.height < 2) continue;
+        const l = clamp((r.left - pr.left) / pr.width, 0, 1), t = clamp((r.top - pr.top) / pr.height, 0, 1);
+        rects.push([l, t, clamp((r.right - pr.left) / pr.width, 0, 1) - l, clamp((r.bottom - pr.top) / pr.height, 0, 1) - t]);
+      }
+      if (rects.length) pending = { rects, text: s.toString().replace(/\s+/g, ' ').trim().slice(0, 300) };
+    }
+    bar.hidden = !pending; hint.hidden = !!pending;
+  };
+  document.addEventListener('selectionchange', onSel);
+  bCancel.addEventListener('click', () => { pending = null; getSelection().removeAllRanges(); bar.hidden = true; hint.hidden = false; });
+  bApply.addEventListener('click', async () => {
+    if (!pending) return;
+    m.hl = (m.hl || []).concat([{ id: uid(), rects: pending.rects, text: pending.text }]);
+    pending = null; getSelection().removeAllRanges(); bar.hidden = true; hint.hidden = false;
+    await DB.put('bookmarks', m);
+    if (S.cur && S.cur.id === bookId) { const x = S.bookmarks.find(y => y.id === m.id); if (x) x.hl = m.hl; }
+    drawHl(); toast('Vurgulandı', 1000);
+  });
+  // vurguya dokununca silme
+  tl.addEventListener('click', async ev => {
+    const s = getSelection(); if (s && !s.isCollapsed) return;
+    const pr = pg.getBoundingClientRect(), x = (ev.clientX - pr.left) / pr.width, y = (ev.clientY - pr.top) / pr.height;
+    const hit = (m.hl || []).find(hh => hh.rects.some(([l, t, w, hgt]) => x >= l && x <= l + w && y >= t && y <= t + hgt));
+    if (!hit) return;
+    const r = await modal({ title: 'Vurgu silinsin mi?', text: hit.text ? '"' + hit.text.slice(0, 120) + '"' : '', buttons: [{ id: 'y', label: 'Vurguyu sil', danger: true }, { id: 'n', label: 'Vazgeç' }] });
+    if (r.id !== 'y') return;
+    m.hl = m.hl.filter(z => z !== hit); await DB.put('bookmarks', m);
+    if (S.cur && S.cur.id === bookId) { const z = S.bookmarks.find(y2 => y2.id === m.id); if (z) z.hl = m.hl; }
+    drawHl();
+  });
+
+  // sayfayı çiz
+  try {
+    const page = await pdf.getPage(m.page + 1);
+    const cw = scroll.clientWidth - 32 - 0;
+    const w0 = page.getViewport({ scale: 1 }).width;
+    const scale = Math.max(cw, 200) / w0;
+    const vp = page.getViewport({ scale });
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const vpr = page.getViewport({ scale: scale * dpr });
+    pg.style.width = vp.width + 'px'; pg.style.height = vp.height + 'px';
+    cv.width = Math.floor(vpr.width); cv.height = Math.floor(vpr.height);
+    await page.render({ canvasContext: cv.getContext('2d'), viewport: vpr }).promise;
+    const tc = await page.getTextContent();
+    tl.style.setProperty('--scale-factor', String(vp.scale));
+    await pdfjsLib.renderTextLayer({ textContentSource: tc, container: tl, viewport: vp, textDivs: [] }).promise;
+    drawHl();
+    if (opts.select) toast('Vurgulamak istediğin yazıyı seç', 2200);
+    if (!tc.items.length) hint.textContent = 'Bu sayfada seçilebilir yazı yok (taranmış sayfa).';
+  } catch (e) { console.error(e); hint.textContent = 'Sayfa çizilemedi.'; }
 }
 
 /* ---------- arama ---------- */
@@ -1252,6 +1410,7 @@ function showSettings() {
 
   b.append(h('h4', { class: 'sec' }, 'Kayıtlar'));
   const list = h('div', { class: 'list' });
+  list.append(h('button', { class: 'item', onclick: showAllMarks }, h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Yer imlerim'), h('div', { class: 'l2' }, 'Tüm kitaplardaki yer imleri ve vurgular.')), '›'));
   list.append(h('button', { class: 'item', onclick: showHistory }, h('div', { class: 'grow l1' }, 'Okuma geçmişi ve ortalama'), '›'));
   list.append(h('button', { class: 'item', onclick: showTrash }, h('div', { class: 'grow l1' }, 'Silinenler'), '›'));
   b.append(list);
@@ -1341,7 +1500,7 @@ async function buildBackup() {
   const books = [];
   for (const b of S.books) {
     const bm = await DB.byBook('bookmarks', b.id);
-    books.push({ name: b.orig || b.name, title: b.name, driveId: b.driveId || null, size: b.size, pages: b.pages, pos: b.pos, progress: b.progress, lastRead: b.lastRead, seconds: b.seconds, finished: b.finished, deleted: !!b.deletedAt, deletedAt: b.deletedAt || null, bookmarks: bm.map(m => ({ page: m.page, date: m.date })) });
+    books.push({ name: b.orig || b.name, title: b.name, driveId: b.driveId || null, size: b.size, pages: b.pages, pos: b.pos, progress: b.progress, lastRead: b.lastRead, seconds: b.seconds, finished: b.finished, deleted: !!b.deletedAt, deletedAt: b.deletedAt || null, bookmarks: bm.map(m => ({ page: m.page, date: m.date, hl: m.hl && m.hl.length ? m.hl : undefined })) });
   }
   const sessions = (await DB.all('sessions')).map(s => ({ bookName: s.bookName, bookSize: s.bookSize, date: s.date, seconds: s.seconds, words: s.words, wpm: s.wpm }));
   saveDaily();
@@ -1517,7 +1676,7 @@ async function applyBackup(data) {
     b.pos = bb.pos; b.progress = bb.progress; b.lastRead = bb.lastRead; b.seconds = Math.max(b.seconds || 0, bb.seconds || 0); b.finished = bb.finished;
     await DB.put('books', b);
     for (const m of await DB.byBook('bookmarks', b.id)) await DB.del('bookmarks', m.id);
-    for (const m of bb.bookmarks) await DB.put('bookmarks', { bookId: b.id, page: m.page, date: m.date });
+    for (const m of bb.bookmarks) await DB.put('bookmarks', { bookId: b.id, page: m.page, date: m.date, hl: Array.isArray(m.hl) ? m.hl : [] });
     lsSet('pos_' + b.id, { pos: b.pos, t: Date.now() });
     matched++;
   }
@@ -1610,6 +1769,11 @@ function wire() {
   $('#btnSearch').addEventListener('click', showSearch);
   $('#btnMark').addEventListener('click', toggleMark);
   $('#btnMarks').addEventListener('click', showMarks);
+  setIcon($('#btnHl'), 'pen');
+  $('#btnHl').addEventListener('click', () => {
+    const page = S.atEnd ? S.n - 1 : visiblePage(), m = S.bookmarks.find(x => x.page === page);
+    if (m) openPreview(S.cur.id, m.id, { select: true });
+  });
   $('#btnGoto').addEventListener('click', async () => {
     const r = await modal({ title: 'Sayfaya git', text: '1 – ' + S.n, input: { type: 'number', inputmode: 'numeric', min: '1', max: String(S.n), placeholder: 'Sayfa numarası' },
       buttons: [{ id: 'go', label: 'Git', primary: true }, { id: 'cancel', label: 'Vazgeç' }] });
@@ -1654,7 +1818,7 @@ const TOUR_STEPS = [
   { view: 'reader', bars: false, target: centerRect, wait: 'fit', title: 'Çift dokunma', text: 'Sayfaya hızlıca iki kez dokun: metne sığar. Tekrar dokununca geri döner.', tip: 'Kenar boşlukları kırpılır, yazı büyür. Bu kipte sayfa sadece yukarı aşağı kayar.' },
   { view: 'reader', bars: true, target: () => $('#btnBright'), wait: 'bright', title: 'Parlaklık ve sıcak ton', text: 'Güneş simgesine dokun. Gece için parlaklığı azalt, sıcak ton ekle.', tip: 'Sadece sayfayı etkiler, telefonun ayarına dokunmaz.' },
   { view: 'reader', bars: true, target: () => $('#btnMark'), wait: 'mark', title: 'Yer imi', text: 'Bulunduğun sayfaya yer imi koy.', tip: 'Tur bitince bu deneme yer imi silinir.' },
-  { view: 'reader', bars: true, target: () => $('#btnMarks'), title: 'Yer imleri', text: 'Tüm yer imlerini listeler. Birine dokununca o sayfaya gidersin.' },
+  { view: 'reader', bars: true, target: () => $('#btnMarks'), title: 'Yer imleri', text: 'Tüm yer imlerini listeler. Birine dokununca sadece o sayfayı görürsün, okuduğun yer değişmez. Yer imli sayfada yanında bir kalem belirir: yazıyı seçip fosforlu kalemle vurgulayabilirsin.' },
   { view: 'reader', bars: true, target: () => $('#btnSearch'), title: 'Kitapta arama', text: 'Kitap içinde kelime ara. Sonuca dokununca o sayfaya gidersin.', tip: 'Taranmış (fotoğraf) PDF\'lerde çalışmaz.' },
   { view: 'reader', bars: true, target: () => $('#btnTimer'), wait: 'timerpanel', title: 'Kronometre', text: 'Saat simgesine dokun.', tip: 'Okurken ekran kapanmaz.' },
   { view: 'reader', bars: true, target: () => $('#timerPanel'), wait: 'timerstart', pre: () => { renderPanel(); $('#timerPanel').hidden = false; }, title: 'Başlat', text: 'Başlat\'a basıp okumaya başlarsın.', tip: 'Uygulamadan çıkınca kendiliğinden duraklar.' },
