@@ -552,6 +552,12 @@ async function openBook(id) {
     S.texts = null; S.wc = book.wc || null; S.textsDone = false; S.textP = null; S.textProg = 0;
     S.askedEnd = false; S.atEnd = false; S.bbox = []; S.fit = null; lastPosD = null; S.openedAt = Date.now();
     S.wpm = wpmFor(id);
+    S.labels = null; S.off = null;
+    try {
+      const pl = await pdf.getPageLabels();
+      if (pl && pl.length === pdf.numPages && pl.some((l, i) => l && l !== String(i + 1))) S.labels = pl;
+    } catch (e) {}
+    if (!S.labels && book.lab && book.lab.t === 'off') S.off = book.lab.d;
     S.bookmarks = await DB.byBook('bookmarks', id);
     $('#rTitle').textContent = book.name;
 
@@ -700,6 +706,35 @@ function visiblePage() {
   }
   return best;
 }
+/* kitabın basılı sayfa numarası. i: 0 tabanlı PDF sayfası */
+function labelOf(i) {
+  if (S.labels) return S.labels[i] || String(i + 1);
+  if (S.off != null) { const v = i + 1 - S.off; return v >= 1 ? String(v) : 'PDF ' + (i + 1); }
+  return String(i + 1);
+}
+function totalLabel() {
+  if (S.labels) return S.labels[S.n - 1] || String(S.n);
+  return String(S.off != null ? S.n - S.off : S.n);
+}
+function labelToIdx(v) {
+  if (S.labels) { const k = S.labels.findIndex(l => l && l.toLowerCase() === String(v).toLowerCase()); if (k >= 0) return k; }
+  else if (S.off != null) return v - 1 + S.off;
+  return v - 1;
+}
+/* sayfa altı/üstü numaralarından kitap numarası farkını (ofset) bulur. cands[i]: o sayfadaki aday sayılar */
+function detectOffset(cands) {
+  const votes = new Map(); let withC = 0;
+  cands.forEach((arr, i) => {
+    if (!arr || !arr.length) return;
+    withC++;
+    for (const d of new Set(arr.map(v => i + 1 - v))) votes.set(d, (votes.get(d) || 0) + 1);
+  });
+  let bd = null, bv = 0;
+  votes.forEach((v, d) => { if (v > bv) { bv = v; bd = d; } });
+  const n = cands.length;
+  if (bd === null || bd < 0 || bv < Math.min(3, Math.ceil(n / 2)) || bv < n * 0.1 || bv < withC * 0.4) return null;
+  return bd;
+}
 function progressNow() {
   if (S.atEnd) return 1;
   return S.n > 1 ? clamp(S.pos / (S.n - 1), 0, 1) : 0;
@@ -738,7 +773,7 @@ function savePos() {
 }
 function updateUI() {
   const page = S.atEnd ? S.n : visiblePage() + 1;
-  S.pageLabel = page + ' / ' + S.n;
+  S.pageLabel = labelOf(page - 1) + ' / ' + totalLabel();
   $('#btnGoto').textContent = S.pageLabel;
   updatePill();
   $('#slider').value = page;
@@ -981,11 +1016,21 @@ function ensureText() {
   if (S.textP) return S.textP;
   const pdf = S.pdf, book = S.cur, token = S.token, n = S.n;
   S.textP = (async () => {
-    const texts = new Array(n), wc = new Array(n);
+    const texts = new Array(n), wc = new Array(n), cands = new Array(n);
     for (let i = 0; i < n; i++) {
       if (token !== S.token) return;
       const page = await pdf.getPage(i + 1);
       const tc = await page.getTextContent();
+      try {
+        const H = S.sizes[i].h, c = [];
+        for (const it of tc.items) {
+          const t = (it.str || '').trim(), y = it.transform[5];
+          if (!t || t.length > 40 || !(y < H * 0.12 || y > H * 0.88)) continue;
+          const m = t.match(/^[-–—\s]*(\d{1,4})[-–—\s]*$/) || t.match(/^(\d{1,4})\s+\D/) || t.match(/\D\s+(\d{1,4})$/);
+          if (m) c.push(+m[1]);
+        }
+        cands[i] = c;
+      } catch (e) {}
       const txt = tc.items.map(x => x.str).join(' ');
       texts[i] = txt;
       const m = txt.match(/\S+/g);
@@ -996,7 +1041,14 @@ function ensureText() {
     }
     if (token !== S.token) return;
     S.texts = texts; S.wc = wc; S.textsDone = true;
-    book.wc = wc; DB.put('books', book).catch(() => {});
+    book.wc = wc;
+    if (!S.labels) {
+      const d = detectOffset(cands);
+      book.lab = d ? { t: 'off', d } : { t: 'none' };
+      S.off = d || null;
+      updateUI();
+    }
+    DB.put('books', book).catch(() => {});
   })().catch(e => { console.error(e); S.textP = null; });
   return S.textP;
 }
@@ -1153,7 +1205,7 @@ async function toggleMark() {
   else {
     const m = { bookId: S.cur.id, page, date: Date.now() };
     m.id = await DB.put('bookmarks', m); S.bookmarks.push(m);
-    toast('Sayfa ' + (page + 1) + ' işaretlendi', 1200);
+    toast('Sayfa ' + labelOf(page) + ' işaretlendi', 1200);
     if (TOUR.active) TOUR.marks.push(m.id);
     tourNotify('mark');
   }
@@ -1169,7 +1221,7 @@ function showMarks() {
     arr.forEach(m => {
       list.append(h('div', { class: 'item' },
         h('button', { class: 'grow', style: 'text-align:left', onclick: () => openPreview(S.cur.id, m.id, { onClose: draw }) },
-          h('div', { class: 'l1' }, 'Sayfa ' + (m.page + 1)),
+          h('div', { class: 'l1' }, 'Sayfa ' + labelOf(m.page)),
           h('div', { class: 'l2' }, markInfo(m))),
         h('button', { class: 'btn danger', onclick: async () => { if (!(await confirmDelMark(m))) return; await DB.del('bookmarks', m.id); S.bookmarks = S.bookmarks.filter(x => x !== m); draw(); updateUI(); } }, 'Sil')));
     });
@@ -1202,7 +1254,7 @@ async function showAllMarks() {
       const list = h('div', { class: 'list' });
       arr.forEach(m => list.append(h('div', { class: 'item' },
         h('button', { class: 'grow', style: 'text-align:left', onclick: () => openPreview(b.id, m.id, { onClose: draw }) },
-          h('div', { class: 'l1' }, 'Sayfa ' + (m.page + 1)), h('div', { class: 'l2' }, markInfo(m))),
+          h('div', { class: 'l1' }, 'Sayfa ' + labelOf(m.page)), h('div', { class: 'l2' }, markInfo(m))),
         h('button', { class: 'btn danger', onclick: async () => {
           if (!(await confirmDelMark(m))) return;
           await DB.del('bookmarks', m.id);
@@ -1234,7 +1286,7 @@ async function openPreview(bookId, markId, opts = {}) {
 
   const el = h('div', { class: 'sheet pv' });
   const back = h('button', { class: 'navback', 'aria-label': 'Kapat' }); const bi = h('span'); setIcon(bi, 'back'); back.append(bi, 'Geri');
-  const nav = h('header', { class: 'nav solid' }, back, h('span', { class: 'navtitle' }, 'Sayfa ' + (m.page + 1)), h('span', { style: 'width:70px' }));
+  const nav = h('header', { class: 'nav solid' }, back, h('span', { class: 'navtitle' }, 'Sayfa ' + (S.cur && S.cur.id === bookId ? labelOf(m.page) : m.page + 1)), h('span', { style: 'width:70px' }));
   const scroll = h('div', { class: 'body pvbody' });
   const pg = h('div', { class: 'pvpage' });
   const cv = document.createElement('canvas');
@@ -1345,7 +1397,7 @@ function showSearch() {
         const a = Math.max(0, idx - 35), b = Math.min(orig.length, idx + q.length + 45);
         const snip = h('div', { class: 'l2' }, (a > 0 ? '…' : ''), orig.slice(a, idx), h('mark', {}, orig.slice(idx, idx + q.length)), orig.slice(idx + q.length, b), (b < orig.length ? '…' : ''));
         const pg = i;
-        res.append(h('button', { class: 'item', onclick: () => { sh.close(); gotoPage(pg); } }, h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Sayfa ' + (i + 1)), snip)));
+        res.append(h('button', { class: 'item', onclick: () => { sh.close(); gotoPage(pg); } }, h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Sayfa ' + labelOf(i)), snip)));
         count++; from = idx + q.length;
         if (count % 40 === 0) await tick();
       }
@@ -1775,13 +1827,13 @@ function wire() {
     if (m) openPreview(S.cur.id, m.id, { select: true });
   });
   $('#btnGoto').addEventListener('click', async () => {
-    const r = await modal({ title: 'Sayfaya git', text: '1 – ' + S.n, input: { type: 'number', inputmode: 'numeric', min: '1', max: String(S.n), placeholder: 'Sayfa numarası' },
+    const r = await modal({ title: 'Sayfaya git', text: (S.labels || S.off != null ? 'Kitap sayfası: ' : '') + '1 – ' + totalLabel(), input: { type: S.labels ? 'text' : 'number', inputmode: S.labels ? 'text' : 'numeric', min: '1', max: String(S.n), placeholder: 'Sayfa numarası' },
       buttons: [{ id: 'go', label: 'Git', primary: true }, { id: 'cancel', label: 'Vazgeç' }] });
-    const v = parseInt(r.value, 10);
-    if (r.id === 'go' && v >= 1) gotoPage(v - 1);
+    const v = S.labels ? String(r.value || '').trim() : parseInt(r.value, 10);
+    if (r.id === 'go' && (S.labels ? v : v >= 1)) gotoPage(labelToIdx(v));
   });
   const sl = $('#slider');
-  sl.addEventListener('input', () => { $('#btnGoto').textContent = sl.value + ' / ' + S.n; clearTimeout(barTimer); });
+  sl.addEventListener('input', () => { $('#btnGoto').textContent = labelOf(+sl.value - 1) + ' / ' + totalLabel(); clearTimeout(barTimer); });
   sl.addEventListener('change', () => { gotoPage(+sl.value - 1); tourNotify('slider'); });
   document.addEventListener('click', e => {
     const p = $('#timerPanel');
