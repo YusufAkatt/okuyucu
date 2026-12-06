@@ -1269,8 +1269,15 @@ function showSettings() {
     h('button', { class: 'item', onclick: async () => { await driveRestore(); refresh(); } },
       h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Drive\'dan geri yükle'), h('div', { class: 'l2' }, 'Kitapları, konumları, seriyi ve ayarları geri getirir.'))),
     h('button', { class: 'item', onclick: () => { const v = !driveAutoOn(); lsSet('driveAuto', v); asw.classList.toggle('on', v); } },
-      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Günde bir kez yedek sor'), h('div', { class: 'l2' }, 'Uygulamayı ilk açtığında günde bir kez.')), asw)),
+      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Otomatik yedek sor'), h('div', { class: 'l2' }, 'Uygulamayı açtığında, aşağıda seçtiğin sıklıkta.')), asw)),
     dstat);
+  b.append(h('p', { class: 'muted' }, 'Yedek ve "Wi-Fi\'de misin?" sorusu kaç günde bir sorulsun?'));
+  const iseg = h('div', { class: 'seg' });
+  const drawI = () => {
+    iseg.textContent = '';
+    [[1, 'Her gün'], [3, '3 gün'], [7, '7 gün'], [14, '14 gün'], [30, '30 gün']].forEach(([n, l]) => iseg.append(h('button', { class: driveAskDays() === n ? 'sel' : '', onclick: () => { lsSet('driveAskDays', n); drawI(); } }, l)));
+  };
+  drawI(); b.append(iseg);
 }
 
 async function showHistory() {
@@ -1324,7 +1331,7 @@ async function buildBackup() {
   saveDaily();
   return JSON.stringify({ app: 'kitap-okuyucu', version: 3, date: Date.now(), books, sessions, daily: DAILY, goal: getGoal(),
     ach: { earned: getAch().earned }, bestStreak: lsGet('bestStreak', 0),
-    prefs: { theme: lsGet('theme', 'mavi'), bright: lsGet('bright', 100), warm: lsGet('warm', 0), achSound: lsGet('achSound', true), wake: lsGet('wake', true), backupFreq: lsGet('backupFreq', 'hafta'), zoom: lsGet('zoom', 1), tourDone: lsGet('tourDone', false), tourOffered: lsGet('tourOffered', false), driveAuto: driveAutoOn() } });
+    prefs: { theme: lsGet('theme', 'mavi'), bright: lsGet('bright', 100), warm: lsGet('warm', 0), achSound: lsGet('achSound', true), wake: lsGet('wake', true), backupFreq: lsGet('backupFreq', 'hafta'), zoom: lsGet('zoom', 1), tourDone: lsGet('tourDone', false), tourOffered: lsGet('tourOffered', false), driveAuto: driveAutoOn(), driveAskDays: driveAskDays() } });
 }
 async function doBackup() {
   const json = await buildBackup();
@@ -1459,12 +1466,19 @@ async function driveBackupUI(withPdfs) {
   else await modal({ title: 'Yedeklenemedi', text: r.err });
   return r;
 }
+const driveAskDays = () => { const n = Number(lsGet('driveAskDays', 7)); return n >= 1 ? n : 7; };
 const driveAutoOn = () => lsGet('driveAuto', !!lsGet('lastDrive', 0));
-/* günde bir kez: PDF yükleme gerekiyorsa Wi-Fi'de misin diye sorar, gerekmiyorsa sessizce küçük yedek alır */
+/* ayarlanan günde bir (varsayılan 7): PDF yükleme gerekiyorsa Wi-Fi'de misin diye sorar, gerekmiyorsa sessizce küçük yedek alır */
 async function maybeDriveDaily() {
   if (!driveAutoOn() || !driveCid() || !S.books.length || TOUR.active) return;
   const day = dayKey();
-  if (lsGet('driveAskDay', '') === day) return;
+  const lastAsk = lsGet('driveAskDay', '');
+  if (lastAsk === day) return;
+  if (lastAsk) {
+    const [y, m, d] = lastAsk.split('-').map(Number), [y2, m2, d2] = day.split('-').map(Number);
+    const gap = Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y, m - 1, d)) / 864e5);
+    if (gap >= 0 && gap < driveAskDays()) return;
+  }
   lsSet('driveAskDay', day);
   const pending = S.books.filter(b => !b.driveId).length;
   if (!pending) { driveBackup(false, false, false); return; }
@@ -1505,7 +1519,7 @@ async function applyBackup(data) {
   if (data.goal && data.goal.value) lsSet('goal', data.goal);
   if (data.ach && data.ach.earned) { const A = getAch(); for (const m in data.ach.earned) if (!A.earned[m]) A.earned[m] = data.ach.earned[m]; lsSet('ach', A); }
   if (data.bestStreak > lsGet('bestStreak', 0)) lsSet('bestStreak', data.bestStreak);
-  if (data.prefs) { for (const k of ['theme', 'bright', 'warm', 'achSound', 'wake', 'backupFreq', 'zoom', 'tourDone', 'tourOffered', 'driveAuto']) if (data.prefs[k] !== undefined) lsSet(k, data.prefs[k]); S.zoom = lsGet('zoom', 1); applyTheme(); applyBright(); }
+  if (data.prefs) { for (const k of ['theme', 'bright', 'warm', 'achSound', 'wake', 'backupFreq', 'zoom', 'tourDone', 'tourOffered', 'driveAuto', 'driveAskDays']) if (data.prefs[k] !== undefined) lsSet(k, data.prefs[k]); S.zoom = lsGet('zoom', 1); applyTheme(); applyBright(); }
   saveDaily(); await loadSessions();
   renderLibrary();
   return { matched, missing, ns };
