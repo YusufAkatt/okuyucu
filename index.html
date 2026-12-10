@@ -30,7 +30,9 @@
   <div id="libScroll">
     <h1 class="ltitle">Kitaplığım</h1>
     <div id="libSearchRow"><input id="libSearch" type="search" placeholder="Kitap adı ara" autocomplete="off"></div>
+    <div id="libBody">
     <div id="goalStrip" hidden></div>
+    <div id="plantCard" hidden></div>
     <div id="grid"></div>
     <div id="empty" hidden>
       <p style="font-size:20px;font-weight:600;margin:0">Kitaplığın boş</p>
@@ -38,7 +40,10 @@
       <button class="btn primary" id="btnAdd2">PDF ekle</button>
       <button class="btn" id="btnRestoreDrive">Drive'dan geri yükle</button>
     </div>
+    <div id="plantOver" aria-hidden="true"></div>
+    </div>
   </div>
+  <svg id="plantTop" viewBox="0 0 390 150" aria-hidden="true" hidden></svg>
 </section>
 
 <!-- OKUYUCU -->
