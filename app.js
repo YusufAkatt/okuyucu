@@ -545,6 +545,7 @@ async function showTelegram() {
   const sh = sheet('Telegram\'dan getir');
   const b = sh.body;
   const draw = async () => {
+    if (sh.stop) sh.stop();
     b.textContent = '';
     if (!tgOk()) {
       b.append(h('p', { class: 'muted' }, 'Kendi Telegram botuna PDF gönderirsin, burada listelenir, dokununca kitaplığa eklenir. Kurulumdaki "bağlantı kodunu" aşağıya yapıştır.'));
@@ -558,31 +559,53 @@ async function showTelegram() {
     }
     const list = h('div', { class: 'list' });
     const msg = h('p', { class: 'muted' }, 'Yükleniyor…');
+    const hint = h('p', { class: 'muted' }, 'PDF eklemek için Telegram\'da PDF\'nin üstüne dokun, "İlet"i seç, listeden botunu seç. Burada kendiliğinden görünür.');
+    const q = h('input', { type: 'search', placeholder: 'Kitap adı ara', autocomplete: 'off', style: 'width:100%;padding:10px 12px;border-radius:12px;border:.5px solid var(--line);background:var(--fill);color:inherit;font-size:16px;box-sizing:border-box;margin-bottom:10px' });
+    q.hidden = true;
     b.append(h('div', { style: 'display:flex;gap:10px;margin-bottom:10px' },
-      h('button', { class: 'btn', onclick: draw }, 'Yenile'),
+      h('button', { class: 'btn', onclick: () => draw() }, 'Yenile'),
       h('button', { class: 'btn danger', onclick: async () => {
         const r = await modal({ title: 'Bağlantı kaldırılsın mı?', text: 'Telefondaki bağlantı bilgisi silinir. Telegram\'daki PDF\'ler silinmez.', buttons: [{ id: 'cancel', label: 'Vazgeç' }, { id: 'ok', label: 'Kaldır', danger: true }] });
         if (r.id === 'ok') { lsSet('tgUrl', ''); lsSet('tgKey', ''); draw(); }
-      } }, 'Bağlantıyı kaldır')), msg, list);
+      } }, 'Bağlantıyı kaldır')), hint, q, msg, list);
     let files;
     try { files = await tgList(); } catch (e) { msg.textContent = e.message; return; }
-    if (!files.length) { msg.textContent = 'Henüz PDF yok. Botuna bir PDF gönder ya da ilet, sonra Yenile\'ye dokun.'; return; }
-    msg.textContent = '';
-    files.slice().reverse().forEach(f => {
-      const big = f.size > TG_MAX;
-      const mb = f.size ? (f.size / 1048576).toFixed(1) + ' MB' : '';
-      list.append(h('button', { class: 'item', onclick: async () => {
-        if (big) return modal({ title: 'Dosya çok büyük', text: 'Telegram botları en fazla 20 MB indirebilir. Bu PDF ' + mb + '. Küçültüp tekrar gönder ya da Dosyalar uygulamasından ekle.' });
-        loading('İndiriliyor…');
-        try {
-          const file = await tgDownload(f);
-          loading('');
-          const n = S.books.length;
-          await addFiles([file]);
-          if (S.books.length > n) { tgFetch('/doc/' + encodeURIComponent(f.uid), { method: 'DELETE' }).catch(() => {}); sh.close(); }
-        } catch (e) { loading(''); toast(e.message, 3500); }
-      } }, h('div', { class: 'grow' }, h('div', { class: 'l1' }, f.name.replace(/\.pdf$/i, '')), h('div', { class: 'l2' }, mb + (big ? ' · 20 MB üstü, eklenemez' : ''))), big ? '' : '+'));
-    });
+    const norm = x => String(x).toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i');
+    const render = () => {
+      list.textContent = '';
+      q.hidden = files.length < 4 && !q.value;
+      hint.hidden = files.length > 0;
+      if (!files.length) { msg.textContent = 'Henüz PDF yok. Botuna bir PDF ilet; bu ekran açıkken de kendiliğinden yenilenir.'; return; }
+      const nq = norm(q.value.trim());
+      const shown = files.filter(f => !nq || norm(f.name).includes(nq));
+      msg.textContent = shown.length ? '' : 'Eşleşen kitap yok.';
+      shown.slice().reverse().forEach(f => {
+        const big = f.size > TG_MAX;
+        const mb = f.size ? (f.size / 1048576).toFixed(1) + ' MB' : '';
+        list.append(h('button', { class: 'item', onclick: async () => {
+          if (big) return modal({ title: 'Dosya çok büyük', text: 'Telegram botları en fazla 20 MB indirebilir. Bu PDF ' + mb + '. Küçültüp tekrar gönder ya da Dosyalar uygulamasından ekle.' });
+          loading('İndiriliyor…');
+          try {
+            const file = await tgDownload(f);
+            loading('');
+            const n = S.books.length;
+            await addFiles([file]);
+            if (S.books.length > n) { tgFetch('/doc/' + encodeURIComponent(f.uid), { method: 'DELETE' }).catch(() => {}); sh.close(); }
+          } catch (e) { loading(''); toast(e.message, 3500); }
+        } }, h('div', { class: 'grow' }, h('div', { class: 'l1' }, f.name.replace(/\.pdf$/i, '')), h('div', { class: 'l2' }, mb + (big ? ' · 20 MB üstü, eklenemez' : ''))), big ? '' : '+'));
+      });
+    };
+    q.addEventListener('input', render);
+    render();
+    // Ekran açıkken uygulamaya dönülünce ya da 10 sn'de bir listeyi tazele
+    const refresh = async () => {
+      if (!document.body.contains(sh.el)) { document.removeEventListener('visibilitychange', refresh); return; }
+      if (document.hidden) return;
+      try { const nf = await tgList(); if (JSON.stringify(nf) !== JSON.stringify(files)) { files = nf; render(); } } catch (e) {}
+    };
+    const iv = setInterval(() => { if (!document.body.contains(sh.el)) clearInterval(iv); else refresh(); }, 10000);
+    document.addEventListener('visibilitychange', refresh);
+    sh.stop = () => { clearInterval(iv); document.removeEventListener('visibilitychange', refresh); };
   };
   draw();
 }

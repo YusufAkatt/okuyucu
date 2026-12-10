@@ -21,6 +21,7 @@ export default {
       const d = m && m.document;
       if (!d) return new Response('ok');
       // Yalnızca ilk yazan kişi (sen) sahibi olur; başkalarının mesajı yok sayılır.
+      if (m.chat.type !== 'private') return new Response('ok');
       const owner = await env.DOCS.get('owner');
       const from = String(m.chat.id);
       if (!owner) await env.DOCS.put('owner', from);
@@ -31,7 +32,7 @@ export default {
         const big = (d.file_size || 0) > 20 * 1024 * 1024;
         await fetch('https://api.telegram.org/bot' + env.BOT_TOKEN + '/sendMessage', {
           method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ chat_id: m.chat.id, text: big ? 'Alındı ama 20 MB üstü, uygulamaya indirilemez.' : 'Alındı. Okuyucu uygulamasından ekleyebilirsin.' }),
+          body: JSON.stringify({ chat_id: m.chat.id, text: big ? 'Alındı ama 20 MB üstü, uygulamaya indirilemez: ' + name : 'Alındı: ' + name.replace(/\.pdf$/i, '') + '. Okuyucu uygulamasında Telegram dan getir ile ekleyebilirsin.' }),
         });
       }
       return new Response('ok');
