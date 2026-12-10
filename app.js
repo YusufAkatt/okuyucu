@@ -515,6 +515,78 @@ async function addFiles(files) {
   if (added && !lsGet('tourOffered', false)) setTimeout(offerTour, 900);
 }
 
+/* ---------- TELEGRAM'DAN GETİR ---------- */
+/* Bot şifresi uygulamada yok: Cloudflare Worker'da durur. Burada yalnızca Worker adresi ve uygulama anahtarı saklanır. */
+const TG_MAX = 20 * 1024 * 1024; // Bot API'nin indirme sınırı
+const tgOk = () => !!(lsGet('tgUrl', '') && lsGet('tgKey', ''));
+function tgSetup(code) {
+  const [u, k] = String(code).trim().split('|');
+  if (!/^https:\/\/[\w.-]+/.test(u || '') || !k || k.length < 16) return false;
+  lsSet('tgUrl', u.replace(/\/+$/, '')); lsSet('tgKey', k); return true;
+}
+async function tgFetch(path, opt) {
+  let r;
+  try { r = await fetch(lsGet('tgUrl', '') + path, Object.assign({ headers: { authorization: 'Bearer ' + lsGet('tgKey', '') } }, opt)); }
+  catch (e) { throw new Error('İnternete ulaşılamadı.'); }
+  if (r.status === 401) throw new Error('Bağlantı anahtarı geçersiz. Bağlantıyı kaldırıp yeniden kur.');
+  if (!r.ok) throw new Error('Sunucu yanıt vermedi (' + r.status + ').');
+  return r;
+}
+const tgList = async () => (await (await tgFetch('/list')).json()).docs;
+async function tgDownload(f) {
+  const r = await tgFetch('/file/' + encodeURIComponent(f.uid));
+  return new File([await r.blob()], f.name, { type: 'application/pdf' });
+}
+(function () { // kurulum bağlantısı: #tg=adres|anahtar
+  const m = /[#&]tg=([^&]+)/.exec(location.hash);
+  if (m) { const ok = tgSetup(decodeURIComponent(m[1])); history.replaceState(null, '', location.pathname + location.search); if (ok) setTimeout(() => toast('Telegram bağlandı. + > Telegram\'dan getir'), 1200); }
+})();
+async function showTelegram() {
+  const sh = sheet('Telegram\'dan getir');
+  const b = sh.body;
+  const draw = async () => {
+    b.textContent = '';
+    if (!tgOk()) {
+      b.append(h('p', { class: 'muted' }, 'Kendi Telegram botuna PDF gönderirsin, burada listelenir, dokununca kitaplığa eklenir. Kurulumdaki "bağlantı kodunu" aşağıya yapıştır.'));
+      const inp = h('input', { type: 'text', placeholder: 'Bağlantı kodu', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', style: 'width:100%;padding:12px;border-radius:12px;border:.5px solid var(--line);background:var(--fill);color:inherit;font-size:16px;box-sizing:border-box' });
+      b.append(inp, h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn primary', onclick: async () => {
+        if (!tgSetup(inp.value)) return toast('Kod yanlış görünüyor');
+        loading('Denetleniyor…');
+        try { await tgList(); loading(''); draw(); } catch (e) { loading(''); lsSet('tgUrl', ''); lsSet('tgKey', ''); toast(e.message, 3500); }
+      } }, 'Bağlan')));
+      return;
+    }
+    const list = h('div', { class: 'list' });
+    const msg = h('p', { class: 'muted' }, 'Yükleniyor…');
+    b.append(h('div', { style: 'display:flex;gap:10px;margin-bottom:10px' },
+      h('button', { class: 'btn', onclick: draw }, 'Yenile'),
+      h('button', { class: 'btn danger', onclick: async () => {
+        const r = await modal({ title: 'Bağlantı kaldırılsın mı?', text: 'Telefondaki bağlantı bilgisi silinir. Telegram\'daki PDF\'ler silinmez.', buttons: [{ id: 'cancel', label: 'Vazgeç' }, { id: 'ok', label: 'Kaldır', danger: true }] });
+        if (r.id === 'ok') { lsSet('tgUrl', ''); lsSet('tgKey', ''); draw(); }
+      } }, 'Bağlantıyı kaldır')), msg, list);
+    let files;
+    try { files = await tgList(); } catch (e) { msg.textContent = e.message; return; }
+    if (!files.length) { msg.textContent = 'Henüz PDF yok. Botuna bir PDF gönder ya da ilet, sonra Yenile\'ye dokun.'; return; }
+    msg.textContent = '';
+    files.slice().reverse().forEach(f => {
+      const big = f.size > TG_MAX;
+      const mb = f.size ? (f.size / 1048576).toFixed(1) + ' MB' : '';
+      list.append(h('button', { class: 'item', onclick: async () => {
+        if (big) return modal({ title: 'Dosya çok büyük', text: 'Telegram botları en fazla 20 MB indirebilir. Bu PDF ' + mb + '. Küçültüp tekrar gönder ya da Dosyalar uygulamasından ekle.' });
+        loading('İndiriliyor…');
+        try {
+          const file = await tgDownload(f);
+          loading('');
+          const n = S.books.length;
+          await addFiles([file]);
+          if (S.books.length > n) { tgFetch('/doc/' + encodeURIComponent(f.uid), { method: 'DELETE' }).catch(() => {}); sh.close(); }
+        } catch (e) { loading(''); toast(e.message, 3500); }
+      } }, h('div', { class: 'grow' }, h('div', { class: 'l1' }, f.name.replace(/\.pdf$/i, '')), h('div', { class: 'l2' }, mb + (big ? ' · 20 MB üstü, eklenemez' : ''))), big ? '' : '+'));
+    });
+  };
+  draw();
+}
+
 /* ---------- OKUYUCU ---------- */
 const sc = () => $('#scroller');
 let barTimer = null;
@@ -1849,8 +1921,13 @@ function wire() {
   $('#brightSlider').addEventListener('input', e => { lsSet('bright', +e.target.value); applyBright(); });
   $('#warmSlider').addEventListener('input', e => { lsSet('warm', +e.target.value); applyBright(); });
   const pick = () => $('#fileInput').click();
-  $('#btnAdd').addEventListener('click', pick);
+  const addMenu = async () => {
+    const r = await modal({ title: 'PDF ekle', buttons: [{ id: 'files', label: 'Dosyalar uygulamasından' }, { id: 'tg', label: 'Telegram\'dan getir' }, { id: 'cancel', label: 'Vazgeç' }] });
+    if (r.id === 'files') pick(); else if (r.id === 'tg') showTelegram();
+  };
+  $('#btnAdd').addEventListener('click', addMenu);
   $('#btnAdd2').addEventListener('click', pick);
+  $('#btnAddTg').addEventListener('click', showTelegram);
   $('#btnRestoreDrive').addEventListener('click', driveRestore);
   $('#btnSettings').addEventListener('click', showSettings);
   $('#fileInput').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addFiles(f); });
