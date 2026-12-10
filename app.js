@@ -941,7 +941,44 @@ setInterval(() => {
   if (!S.cur || document.visibilityState !== 'visible' || TOUR.active) return;
   if (Date.now() - lastAct < 150000 || (T && T.since)) { today().sec += 1; dailyDirty = true; if (today().sec === 60) checkAchievements(); }
   if (++dTick % 10 === 0) saveDaily();
+  if (dTick % 5 === 0) gulCheck();
 }, 1000);
+
+/* ---- okuma arkadaşı gül: MANTIK (görünüm ayrı) ----
+   Yeni kayıt yok: her şey günlük okuma süresi (DAILY) ve en uzun seriden hesaplanır.
+   DAILY ve bestStreak zaten yedeğe girdiği için gülün durumu da yedekle geri gelir.
+   buyume 0..1: okuma süresi + seri karışık, hiç düşmez, sürekli artar.
+   soluk 0..1: okumadan geçen güne göre; okuyunca hemen 0'a döner. */
+const GUL = { dayMin: 20, growDays: 30, wiltFrom: 2, wiltFull: 7 };   // günlük tam sayılan dk, tam büyüme günü, solma başlangıcı, tam soluk
+function gulCompute() {
+  const full = GUL.dayMin * 60;
+  let sum = 0, last = null;
+  for (const k in DAILY) {
+    const sec = DAILY[k].sec || 0;
+    sum += Math.min(sec, full) / full;
+    if (sec >= 60 && (!last || k > last)) last = k;
+  }
+  const read = Math.min(1, sum / GUL.growDays);
+  const seri = Math.min(1, Math.max(lsGet('bestStreak', 0), calcStreak().n) / GUL.growDays);
+  const buyume = Math.round((0.7 * read + 0.3 * seri) * 1000) / 1000;
+  let soluk = 0;
+  if (last) {
+    const a = new Date(), b = new Date(last + 'T00:00:00');
+    const gap = Math.round((new Date(a.getFullYear(), a.getMonth(), a.getDate()) - b) / 864e5);
+    if (gap >= GUL.wiltFrom) soluk = Math.round(Math.min(1, (gap - GUL.wiltFrom + 1) / (GUL.wiltFull - GUL.wiltFrom + 1)) * 1000) / 1000;
+  }
+  return { buyume, soluk };
+}
+/* arayüz gul-durum.js'te (window.okuyucuGul); burası yalnızca değeri hesaplayıp _set ile iter */
+let gulLast = null;
+function gulCheck() {
+  const st = gulCompute();
+  if (gulLast && gulLast.buyume === st.buyume && gulLast.soluk === st.soluk) return;
+  gulLast = st;
+  if (window.okuyucuGul && window.okuyucuGul._set) window.okuyucuGul._set(st);
+}
+gulCheck();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) gulCheck(); });
 
 /* parlaklık + sıcak ton */
 function applyBright() {
@@ -1749,7 +1786,7 @@ async function applyBackup(data) {
   if (data.prefs && data.prefs.firstRun) { const f0 = lsGet('firstRun', 0); if (!f0 || data.prefs.firstRun < f0) lsSet('firstRun', data.prefs.firstRun); }
   if (data.prefs && data.prefs.driveClientId && !lsGet('driveClientId', '')) lsSet('driveClientId', data.prefs.driveClientId);
   if (data.prefs) { for (const k of ['theme', 'bright', 'warm', 'achSound', 'wake', 'backupFreq', 'zoom', 'tourDone', 'tourOffered', 'driveAuto', 'driveAskDays']) if (data.prefs[k] !== undefined) lsSet(k, data.prefs[k]); S.zoom = lsGet('zoom', 1); applyTheme(); applyBright(); }
-  saveDaily(); await loadSessions();
+  saveDaily(); await loadSessions(); gulCheck();
   renderLibrary();
   return { matched, missing, ns };
 }
