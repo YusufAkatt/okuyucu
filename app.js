@@ -384,6 +384,7 @@ async function maybeShowAchievement() {
 function renderLibrary() {
   const grid = $('#grid'); grid.textContent = '';
   renderGoal();
+  if (window.gulRender) gulRender();
   const all = activeBooks();
   const q = trLower(S.libQuery.trim());
   const list = q ? all.filter(b => trLower(b.name).includes(q)) : all;
