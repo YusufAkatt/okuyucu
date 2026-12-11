@@ -707,7 +707,8 @@ async function openBook(id) {
     updateFab();
     wake();
     tourNotify('opened');
-    setTimeout(() => { if (token === S.token) ensureText(); }, 1500);
+    /* tüm kitabın metnini okumak pil yer: kelime sayısı ve sayfa numarası zaten kayıtlıysa açılışta yapma (arama/kronometre gerektiğinde yapar) */
+    if (!(book.wc && book.wc.length === S.n && (S.labels || book.lab))) setTimeout(() => { if (token === S.token) ensureText(); }, 1500);
     if (T && T.bookId === id && T.since) { /* devam eden kronometre */ }
   } catch (e) {
     console.error(e);
@@ -914,6 +915,7 @@ async function closeBook() {
   if (T && T.since) pauseTimer();
   savePos();
   S.token++; // arka plan işlerini iptal et
+  if (syncPushT) { clearTimeout(syncPushT); syncPushT = 0; syncNow(false); }
   rendered.forEach((_, i) => unrenderPage(i));
   if (IO) IO.disconnect();
   try { S.pdf.destroy(); } catch (e) {}
@@ -922,6 +924,7 @@ async function closeBook() {
   $('#timerPanel').hidden = true;
   $('#pages').textContent = '';
   $('#readerView').hidden = true; $('#libView').hidden = false;
+  gulCheck();
   renderLibrary();
   tourNotify('back');
   maybeShowAchievement();
@@ -1066,7 +1069,7 @@ setInterval(() => {
   if (!S.cur || document.visibilityState !== 'visible' || TOUR.active) return;
   if (Date.now() - lastAct < 150000 || (T && T.since)) { today().sec += 1; dailyDirty = true; if (today().sec === 60) checkAchievements(); }
   if (++dTick % 10 === 0) saveDaily();
-  if (dTick % 5 === 0) gulCheck();   // okurken gül canlı büyür
+  if (dTick % 60 === 0) gulCheck();   // okurken gül görünmüyor; dakikada bir yeter, kitaplığa dönünce hemen güncellenir
 }, 1000);
 
 /* ---- okuma arkadaşı gül: MANTIK (görünüm ayrı) ----
@@ -1902,7 +1905,8 @@ async function maybeDriveDaily() {
    uygulama açılınca, öne gelince ve kitap açılırken indirilip uygulanır. */
 const syncOn = () => lsGet('driveSync', !!lsGet('lastDrive', 0));
 const syncKey = b => (b.orig || b.name) + '|' + b.size;
-let syncBusy = null, syncAgain = false, syncPushT = 0, syncLastPush = 0, syncFile = null, syncNeedTap = false;
+let syncBusy = null, syncAgain = false, syncPushT = 0, syncLastPush = 0, syncFile = null, syncFolder = null, syncNeedTap = false;
+const SYNC_GAP = 180000;   // okurken en sık 3 dakikada bir yükle (çıkınca/kitabı kapatınca hemen yüklenir)
 function syncStatus(t) { lsSet('syncStatus', t); const el = document.getElementById('syncStat'); if (el) el.textContent = t; }
 function syncLocal() {
   const out = {};
@@ -1916,7 +1920,7 @@ function syncLocal() {
 }
 async function syncRun(interactive) {
   const tok = await driveToken(interactive);
-  const folder = await driveFolder(tok, true);
+  const folder = syncFolder || (syncFolder = await driveFolder(tok, true));
   if (!syncFile) { const f = await driveFind(tok, 'okuyucu-konum.json', folder); syncFile = f ? f.id : null; }
   let remote = {};
   if (syncFile) {
@@ -1964,6 +1968,7 @@ async function syncNow(interactive) {
     try { await syncRun(interactive); }
     catch (e) {
       const m = e.message || String(e);
+      syncFolder = null; syncFile = null;   // bir dahakine klasörü/dosyayı baştan bul
       syncNeedTap = !interactive;
       syncStatus('Eşitlenemedi: ' + m + (interactive ? '' : ' · ekrana dokununca tekrar denenecek'));
       console.warn('sync', e);
@@ -1973,7 +1978,7 @@ async function syncNow(interactive) {
 }
 function syncPushSoon() {
   if (!syncOn() || syncPushT) return;
-  syncPushT = setTimeout(() => { syncPushT = 0; syncNow(false); }, Math.max(2000, 25000 - (Date.now() - syncLastPush)));
+  syncPushT = setTimeout(() => { syncPushT = 0; syncNow(false); }, Math.max(2000, SYNC_GAP - (Date.now() - syncLastPush)));
 }
 document.addEventListener('visibilitychange', () => { if (syncOn()) { clearTimeout(syncPushT); syncPushT = 0; if (document.hidden) setTimeout(() => syncNow(false), 0); else syncNow(false); } });
 window.addEventListener('pagehide', () => { if (syncOn()) syncNow(false); });
