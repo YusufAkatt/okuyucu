@@ -1,7 +1,7 @@
 // Her yayında sadece VERSION'ı artır. Ayarlar'daki sürüm numarası da buradan gelir.
 const VERSION = '27';
 const CACHE = 'okuyucu-v' + VERSION;
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'gul-durum.js', 'gul.js', 'dog.js', 'manifest.json', 'pdf.min.js', 'pdf.worker.min.js',
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'gul-durum.js', 'gul.js', 'dog.js', 'dog3d.js', 'three-lite.js', 'manifest.json', 'pdf.min.js', 'pdf.worker.min.js',
   'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 // reload: tarayıcının HTTP önbelleğini atla, her zaman sunucudaki güncel dosyayı al

@@ -150,7 +150,8 @@
   }
 
   /* ---------- sahne ---------- */
-  let layer, wrap, dyEl, flipEl, box, bubble, fxLayer;
+  let layer, wrap, dyEl, flipEl, box, bubble, fxLayer, m3 = null, cv = null, dir3 = 0;
+  const W3 = 190;
   let st = { stage: 0, sad: false };
   let x = 80, dir = 1, pose = 'stand', mood = 'happy';
   let busy = false, timer = 0, raf = 0, shown = false, pendGoal = false, hopT = 0;
@@ -166,7 +167,7 @@
 #dogBox{position:relative;pointer-events:auto;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 #dogFlip{transform-origin:50% 100%}
 #dogBox svg{display:block;width:100%;height:auto;overflow:visible}
-@media (prefers-color-scheme:dark){#dogBox svg{filter:drop-shadow(0 0 1.4px rgba(255,244,220,.75)) drop-shadow(0 0 5px rgba(255,214,150,.22))}}
+@media (prefers-color-scheme:dark){#dogBox svg,#dogBox canvas{filter:drop-shadow(0 0 1.4px rgba(255,244,220,.75)) drop-shadow(0 0 5px rgba(255,214,150,.22))}}
 .dsv .leg,.dsv .tail,.dsv .head{transform-box:fill-box}
 .dsv .leg{transform-origin:50% 6%}
 .dsv .tail{transform-origin:100% 100%}
@@ -215,17 +216,26 @@
     flipEl = document.createElement('div'); flipEl.id = 'dogFlip';
     box.append(flipEl); dyEl.append(box); wrap.append(dyEl); layer.append(wrap);
     document.body.append(layer);
+    if (window.okuyucuDog3D) {
+      cv = document.createElement('canvas'); cv.style.cssText = 'display:block;width:100%;height:auto;aspect-ratio:1.3;margin-bottom:-6px';
+      flipEl.append(cv); m3 = window.okuyucuDog3D.create(cv);
+      if (m3) m3.resize(Math.round(W3 * 2), Math.round(W3 * 2 / 1.3)); else { cv.remove(); cv = null; }
+    }
     box.addEventListener('click', onTap);
     window.addEventListener('resize', () => { if (shown) { x = clampX(x); place(); } });
     return true;
   }
   const W = () => layer.clientWidth || window.innerWidth;
-  const size = () => STAGES[st.stage].w;
+  const size = () => m3 ? W3 : STAGES[st.stage].w;
   const clampX = v => Math.max(size() / 2 + 6, Math.min(W() - size() / 2 - 6, v));
-  function place() { wrap.style.transform = 'translate3d(' + Math.round(x - size() / 2) + 'px,0,0)'; flipEl.style.transform = dir < 0 ? 'scaleX(-1)' : ''; }
+  function place() {
+    wrap.style.transform = 'translate3d(' + Math.round(x - size() / 2) + 'px,0,0)';
+    if (m3) { if (dir3 !== dir) { dir3 = dir; m3.set({ dir }); } } else flipEl.style.transform = dir < 0 ? 'scaleX(-1)' : '';
+  }
   function draw() {
     box.style.width = size() + 'px';
-    flipEl.innerHTML = svg({ stage: st.stage, mood, pose });
+    if (m3) { dir3 = dir; m3.set({ stage: st.stage, mood, pose, dir }); }
+    else flipEl.innerHTML = svg({ stage: st.stage, mood, pose });
     place();
   }
   function setPose(p, m) { pose = p; if (m) mood = m; else mood = st.sad ? 'sad' : 'happy'; draw(); }
@@ -373,13 +383,13 @@
     if (!build()) return;
     const on = visibleNow();
     if (on && !shown) {
-      shown = true; layer.hidden = false; st = readState(); mood = st.sad ? 'sad' : 'happy';
+      shown = true; layer.hidden = false; if (m3) m3.start(); st = readState(); mood = st.sad ? 'sad' : 'happy';
       x = clampX(W() * rnd(.25, .75)); dir = Math.random() < .5 ? -1 : 1; pose = st.sad ? 'lie' : 'stand'; busy = false;
       draw(); const seen = lsGet('dogStage', null);
       if (seen === null) lsSet('dogStage', st.stage);
       timer = setTimeout(() => { refresh(); idle(); }, 600);
     } else if (!on && shown) {
-      shown = false; layer.hidden = true; clearTimeout(timer); cancelAnimationFrame(raf); busy = false;
+      shown = false; layer.hidden = true; if (m3) m3.stop(); clearTimeout(timer); cancelAnimationFrame(raf); busy = false;
     } else if (on) refresh();
   }
   function goalDone() {
