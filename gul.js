@@ -369,9 +369,57 @@
     topSvg.classList.add('poke');
     clearTimeout(pokeT); pokeT = setTimeout(() => { svg.classList.remove('poke'); topSvg.classList.remove('poke'); }, 1800);
     el.classList.remove('boing'); void el.offsetWidth; el.classList.add('boing');
-    const L = st.soluk > .3 ? LINES.wilt : LINES.ok;
-    say(L[Math.floor(Math.random() * L.length)]);
+    showQuote().then(ok => { if (!ok) { const L = st.soluk > .3 ? LINES.wilt : LINES.ok; say(L[Math.floor(Math.random() * L.length)]); } });
     if (st.soluk < .3) fx(st.buyume > .45 ? 'petal' : 'spark'); else fx('spark');
+  }
+  /* ---------- dokununca vurgulanmış bir cümle ---------- */
+  let quote = null, lastHl = '';
+  function pageName(b, page) {
+    if (typeof S !== 'undefined' && S.cur && S.cur.id === b.id && typeof labelOf === 'function') return labelOf(page);
+    if (b.lab && b.lab.t === 'off') { const v = page + 1 - b.lab.d; if (v >= 1) return String(v); }
+    return String(page + 1);
+  }
+  async function allHighlights() {
+    const out = [];
+    if (typeof DB === 'undefined' || !DB.db || typeof activeBooks !== 'function') return out;
+    for (const b of activeBooks()) {
+      let ms = []; try { ms = await DB.byBook('bookmarks', b.id); } catch (e) {}
+      for (const m of ms) for (const x of (m.hl || [])) if (x.text && x.text.trim()) out.push({ b, m, x });
+    }
+    return out;
+  }
+  function hideQuote() {
+    if (!quote || quote.hidden) return;
+    quote.classList.remove('in'); quote.classList.add('out');
+    setTimeout(() => { if (quote.classList.contains('out')) { quote.hidden = true; quote.classList.remove('out'); layout(); } }, 260);
+  }
+  async function showQuote() {
+    const all = await allHighlights();
+    if (!quote) {
+      quote = h('div', { class: 'gquote', hidden: '', role: 'button', tabindex: '0' });
+      el.after(quote);
+    }
+    quote.textContent = ''; quote.classList.remove('out', 'empty');
+    if (!all.length) {
+      quote.classList.add('empty');
+      quote.append(h('div', { class: 'gq' }, 'Henüz vurguladığın bir cümle yok.'),
+        h('div', { class: 'gsrc' }, 'Bir sayfaya yer imi ekle, sonra Yer imleri\'nden o sayfayı açıp beğendiğin cümleye uzun basarak vurgula. Bana dokununca onları sana hatırlatırım.'));
+      quote.onclick = hideQuote;
+    } else {
+      const pool = all.length > 1 ? all.filter(q => q.x.id !== lastHl) : all;
+      const q = pool[Math.floor(Math.random() * pool.length)]; lastHl = q.x.id;
+      const t = q.x.text.length > 280 ? q.x.text.slice(0, 278).replace(/\s+\S*$/, '') + '…' : q.x.text;
+      quote.append(h('div', { class: 'gq' }, '“' + t + '”'),
+        h('div', { class: 'gsrc' }, h('span', { class: 'gbook' }, q.b.name), ' · s. ' + pageName(q.b, q.m.page)),
+        h('div', { class: 'ggo' }, 'Sayfayı aç ›'));
+      quote.onclick = () => { if (typeof openPreview === 'function') openPreview(q.b.id, q.m.id); };
+    }
+    const x = h('button', { class: 'gx', 'aria-label': 'Kapat' }, '×');
+    x.addEventListener('click', e => { e.stopPropagation(); hideQuote(); });
+    quote.append(x);
+    quote.hidden = false; quote.classList.remove('in'); void quote.offsetWidth; quote.classList.add('in');
+    layout();
+    return all.length > 0 ? (say(['Senin için bir cümle seçtim.', 'Bunu hatırlıyor musun?', 'Altını çizdiğin bir satır.'][Math.floor(Math.random() * 3)], 2400), true) : false;
   }
   function ease(t) { return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
   function backOut(t) { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); }
@@ -401,7 +449,7 @@
     if (!build()) return;
     const on = typeof activeBooks === 'function' && activeBooks().length > 0;
     el.hidden = !on; if (over) over.hidden = !on;
-    if (!on) { hideEl(topSvg, true); return; }
+    if (!on) { hideEl(topSvg, true); if (quote) quote.hidden = true; return; }
     if (!visible()) return;
     const st = window.okuyucuGul.getState();
     layout();
