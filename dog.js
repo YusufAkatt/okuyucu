@@ -150,8 +150,8 @@
   }
 
   /* ---------- sahne ---------- */
-  let layer, wrap, dyEl, flipEl, box, bubble, fxLayer, m3 = null, cv = null, dir3 = 0;
-  const W3 = 190;
+  let card, layer, wrap, dyEl, flipEl, box, bubble, fxLayer, txt, m3 = null, cv = null, dir3 = 0;
+  const W3 = 210;
   let st = { stage: 0, sad: false };
   let x = 80, dir = 1, pose = 'stand', mood = 'happy';
   let busy = false, timer = 0, raf = 0, shown = false, pendGoal = false, hopT = 0;
@@ -160,8 +160,18 @@
   function injectCSS() {
     const c = document.createElement('style');
     c.textContent = `
-#dogLayer{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 4px);height:0;z-index:18;pointer-events:none}
+#dogCard{position:relative;max-width:520px;height:232px;margin-bottom:16px;border-radius:18px;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,rgba(255,214,150,.22),transparent 60%),var(--card,#1c1c1e)}
+#dogCard[hidden]{display:none}
+#dogCard .dgr{position:absolute;left:0;right:0;bottom:0;height:46px;background:linear-gradient(to top,rgba(120,100,70,.28),transparent)}
+#dogCard .dtxt{position:absolute;left:16px;top:16px;width:50%;display:flex;flex-direction:column;gap:5px;pointer-events:none}
+#dogCard .dpk{font-size:11px;letter-spacing:.12em;font-weight:700;color:var(--muted,#8e8e93)}
+#dogCard .dpn{font-size:22px;font-weight:700;line-height:1.15}
+#dogCard .dps{font-size:13px;color:var(--muted,#8e8e93)}
+#dogCard .dpb{height:6px;border-radius:3px;background:var(--fill,rgba(120,120,128,.22));margin-top:2px}
+#dogCard .dpb i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#8bc98a,#f090a8)}
+#dogLayer{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 #dogLayer[hidden]{display:none}
+@media (min-width:900px) and (pointer:fine){#dogCard{max-width:none;height:290px}#dogCard .dtxt{left:28px;top:26px;width:34%}#dogCard .dpn{font-size:28px}}
 #dogWrap{position:absolute;left:0;bottom:0;will-change:transform}
 #dogDy{transition:transform .9s cubic-bezier(.45,.05,.3,1)}
 #dogBox{position:relative;pointer-events:auto;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
@@ -209,13 +219,16 @@
     const lib = document.getElementById('libView');
     if (!lib) return false;
     injectCSS();
-    layer = document.createElement('div'); layer.id = 'dogLayer'; layer.hidden = true; layer.setAttribute('aria-hidden', 'true');
+    card = document.getElementById('dogCard'); if (!card) return false;
+    layer = document.createElement('div'); layer.id = 'dogLayer'; layer.setAttribute('aria-hidden', 'true');
+    const gr = document.createElement('div'); gr.className = 'dgr';
+    txt = document.createElement('div'); txt.className = 'dtxt';
     wrap = document.createElement('div'); wrap.id = 'dogWrap';
     dyEl = document.createElement('div'); dyEl.id = 'dogDy';
     box = document.createElement('div'); box.id = 'dogBox';
     flipEl = document.createElement('div'); flipEl.id = 'dogFlip';
     box.append(flipEl); dyEl.append(box); wrap.append(dyEl); layer.append(wrap);
-    document.body.append(layer);
+    card.append(gr, txt, layer);
     if (window.okuyucuDog3D) {
       cv = document.createElement('canvas'); cv.style.cssText = 'display:block;width:100%;height:auto;aspect-ratio:1.3;margin-bottom:-6px';
       flipEl.append(cv);
@@ -227,7 +240,7 @@
     window.addEventListener('resize', () => { if (shown) { x = clampX(x); place(); } });
     return true;
   }
-  const W = () => layer.clientWidth || window.innerWidth;
+  const W = () => layer.clientWidth || card.clientWidth || 340;
   const size = () => m3 ? W3 : STAGES[st.stage].w;
   const clampX = v => Math.max(size() / 2 + 6, Math.min(W() - size() / 2 - 6, v));
   function place() {
@@ -325,18 +338,7 @@
       if (m3) m3.set({ front: true });
       if (st.sad) { whine(st.stage); setPose('stand', 'sad'); await hop(); } else { setPose('stand', 'joy'); bark(st.stage); await hop(); await wait(900); }
       if (m3) m3.set({ front: false });
-      const g = gulPoint();
-      if (g) {
-        const ground = layer.getBoundingClientRect().bottom;
-        await moveTo(g.x + size() * 0.45, 120 * stageSpeed(), Math.min(0, g.y - ground));
-        dir = -1; setPose('sniff', st.sad ? 'sad' : 'happy'); place(); await wait(300);
-        await wait(1700);
-        if (!st.sad) fx(['💗'], 2);
-        await wait(300);
-        dir = 1; place();
-        await moveTo(rnd(W() * 0.3, W() * 0.7), 120 * stageSpeed(), 0);
-        dyEl.style.transform = '';
-      }
+      if (!st.sad) fx(['💗'], 2);
       setPose('stand', st.sad ? 'sad' : 'joy'); await wait(900);
     } catch (e) {}
     dyEl.style.transform = '';
@@ -364,7 +366,7 @@
   /* ---------- durum ---------- */
   function readState() {
     const s = window.okuyucuGul ? window.okuyucuGul.getState() : { dk: 0, soluk: 0 };
-    return { stage: stageOf(s.dk || 0), sad: (s.soluk || 0) > 0.3 };
+    return { stage: stageOf(s.dk || 0), sad: (s.soluk || 0) > 0.3, dk: s.dk || 0 };
   }
   function refresh() {
     const n = readState(), grew = n.stage > st.stage, changed = n.stage !== st.stage || n.sad !== st.sad;
@@ -377,6 +379,19 @@
     else if (st.stage < lsGet('dogStage', st.stage)) lsSet('dogStage', st.stage);
     if (pendGoal) { pendGoal = false; celebrate('goal'); }
   }
+  function fmtDk(d) { d = Math.max(0, Math.round(d || 0)); return d >= 60 ? Math.floor(d / 60) + ' sa ' + (d % 60) + ' dk' : d + ' dk'; }
+  function setText() {
+    if (!txt) return;
+    const cur = STAGES[st.stage], nxt = STAGES[st.stage + 1];
+    const pct = nxt ? Math.round(Math.max(0, Math.min(1, (st.dk - cur.dk) / (nxt.dk - cur.dk))) * 100) : 100;
+    const line = st.sad ? 'Seni özledi. Biraz oku, neşelensin.' : nxt ? 'Toplam ' + fmtDk(st.dk) + ' okudun. ' + nxt.n + ' olmasına ' + fmtDk(nxt.dk - st.dk) + ' kaldı.' : 'Toplam ' + fmtDk(st.dk) + ' okudun. Tam boyuna ulaştı!';
+    const key = st.stage + '|' + st.sad + '|' + pct + '|' + line;
+    if (txt._k === key) return; txt._k = key;
+    txt.textContent = '';
+    const mk = (c, t) => { const d = document.createElement('div'); d.className = c; d.textContent = t; return d; };
+    const bar = mk('dpb', ''); const i = document.createElement('i'); i.style.width = Math.max(2, pct) + '%'; bar.append(i);
+    txt.append(mk('dpk', 'OKUMA ARKADAŞIN'), mk('dpn', 'Kangal · ' + cur.n), mk('dps', line), bar);
+  }
   function visibleNow() {
     const v = document.getElementById('libView');
     if (!v || v.hidden || document.hidden) return false;
@@ -388,14 +403,15 @@
     if (!build()) return;
     const on = visibleNow();
     if (on && !shown) {
-      shown = true; layer.hidden = false; if (m3) m3.start(); st = readState(); mood = st.sad ? 'sad' : 'happy';
+      shown = true; card.hidden = false; if (m3) m3.start(); st = readState(); mood = st.sad ? 'sad' : 'happy';
       x = clampX(W() * rnd(.25, .75)); dir = Math.random() < .5 ? -1 : 1; pose = st.sad ? 'lie' : 'stand'; busy = false;
       draw(); const seen = lsGet('dogStage', null);
       if (seen === null) lsSet('dogStage', st.stage);
       timer = setTimeout(() => { refresh(); idle(); }, 600);
     } else if (!on && shown) {
-      shown = false; layer.hidden = true; if (m3) m3.stop(); clearTimeout(timer); cancelAnimationFrame(raf); busy = false;
+      shown = false; card.hidden = true; if (m3) m3.stop(); clearTimeout(timer); cancelAnimationFrame(raf); busy = false;
     } else if (on) refresh();
+    if (on) setText();
   }
   function goalDone() {
     const key = new Date().toDateString();

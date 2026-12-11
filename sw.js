@@ -1,5 +1,5 @@
 // Her yayında sadece VERSION'ı artır. Ayarlar'daki sürüm numarası da buradan gelir.
-const VERSION = '27';
+const VERSION = '28';
 const CACHE = 'okuyucu-v' + VERSION;
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'gul-durum.js', 'gul.js', 'dog.js', 'dog3d.js', 'three-full.js', 'dog.glb', 'manifest.json', 'pdf.min.js', 'pdf.worker.min.js',
   'icon-180.png', 'icon-192.png', 'icon-512.png'];
