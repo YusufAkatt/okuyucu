@@ -167,7 +167,7 @@
 #dogBox{position:relative;pointer-events:auto;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 #dogFlip{transform-origin:50% 100%}
 #dogBox svg{display:block;width:100%;height:auto;overflow:visible}
-@media (prefers-color-scheme:dark){#dogBox svg,#dogBox canvas{filter:drop-shadow(0 0 1.4px rgba(255,244,220,.75)) drop-shadow(0 0 5px rgba(255,214,150,.22))}}
+@media (prefers-color-scheme:dark){#dogBox svg{filter:drop-shadow(0 0 1.4px rgba(255,244,220,.75)) drop-shadow(0 0 5px rgba(255,214,150,.22))}}
 .dsv .leg,.dsv .tail,.dsv .head{transform-box:fill-box}
 .dsv .leg{transform-origin:50% 6%}
 .dsv .tail{transform-origin:100% 100%}
@@ -218,7 +218,9 @@
     document.body.append(layer);
     if (window.okuyucuDog3D) {
       cv = document.createElement('canvas'); cv.style.cssText = 'display:block;width:100%;height:auto;aspect-ratio:1.3;margin-bottom:-6px';
-      flipEl.append(cv); m3 = window.okuyucuDog3D.create(cv);
+      flipEl.append(cv);
+      const fail = () => { if (m3) { try { m3.stop(); } catch (e) {} } m3 = null; if (cv) cv.remove(); cv = null; dir3 = 0; box.style.width = ''; if (layer && shown) draw(); };
+      m3 = window.okuyucuDog3D.create(cv, () => { if (shown) draw(); }, fail);
       if (m3) m3.resize(Math.round(W3 * 2), Math.round(W3 * 2 / 1.3)); else { cv.remove(); cv = null; }
     }
     box.addEventListener('click', onTap);
@@ -319,7 +321,10 @@
     if (!shown) return;
     interrupt();
     try {
-      if (st.sad) { whine(st.stage); setPose('stand', 'sad'); await hop(); } else { bark(st.stage); await hop(); }
+      /* sana döner, kuyruk sallar, havlar */
+      if (m3) m3.set({ front: true });
+      if (st.sad) { whine(st.stage); setPose('stand', 'sad'); await hop(); } else { setPose('stand', 'joy'); bark(st.stage); await hop(); await wait(900); }
+      if (m3) m3.set({ front: false });
       const g = gulPoint();
       if (g) {
         const ground = layer.getBoundingClientRect().bottom;

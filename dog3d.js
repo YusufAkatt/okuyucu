@@ -1,204 +1,228 @@
 'use strict';
-/* Okuma arkadaşı köpek: 3 boyutlu model (Three.js, three-lite.js içinde). Çizgi film (toon) gölge + kalın kontur.
-   Stil sabitleri STYLE içinde: gül de aynı hat kalınlığı, palet ve gölgeleme ile yapılacak (window.okuyucuToon).
-   Kullanım: const m = okuyucuDog3D.create(canvas); m.set({stage, mood, pose, dir}); m.start()/m.stop(). */
+/* Okuma arkadaşı köpek: gerçekçi 3B model (dog.glb, Three.js: three-full.js).
+   Model: "Animated Dog, Shiba Inu" – quander, Sketchfab, CC BY 4.0 (https://sketchfab.com/3d-models/animated-dog-shiba-inu-9abfce885a834399b2c3ccaed51cd474).
+   Kangal rengine boyanır (kum sarısı gövde, koyu maske ve kulaklar), iskelet kemikleri kodla oynatılır.
+   Kullanım: const m = okuyucuDog3D.create(canvas, onReady, onFail); m.set({stage, mood, pose, dir}); m.start()/m.stop(). */
 (function () {
   if (!window.THREE) return;
   const T = window.THREE;
-  /* ortak çizgi film stili (köpek + gül) */
-  const STYLE = { outline: 0.045, outlineColor: 0x2a1b12, steps: 3, cream: 0xefc982, cream2: 0xf9e6bd, dark: 0x4a3629, pink: 0xff8fa3, light: [0xffffff, 1.05], amb: 0.78 };
-  let gradient = null;
-  function grad() {
-    if (gradient) return gradient;
-    const d = new Uint8Array([120, 190, 255]);
-    gradient = new T.DataTexture(d, 3, 1, T.RedFormat); gradient.minFilter = gradient.magFilter = T.NearestFilter; gradient.needsUpdate = true;
-    return gradient;
-  }
-  const outlineMat = new T.ShaderMaterial({
-    side: T.BackSide, uniforms: { w: { value: STYLE.outline }, c: { value: new T.Color(STYLE.outlineColor) } },
-    vertexShader: 'uniform float w;void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position+normal*w,1.);}',
-    fragmentShader: 'uniform vec3 c;void main(){gl_FragColor=vec4(c,1.);}'
-  });
-  function toon(color) { return new T.MeshToonMaterial({ color, gradientMap: grad() }); }
-  /* kontur: ölçekten bağımsız kalınlık için geometriyi dünya ölçeğine göre itiyoruz */
-  function mk(geo, color, opt) {
-    opt = opt || {};
-    const m = new T.Mesh(geo, opt.mat || toon(color));
-    if (opt.scale) m.scale.set(opt.scale[0], opt.scale[1], opt.scale[2]);
-    if (opt.pos) m.position.set(opt.pos[0], opt.pos[1], opt.pos[2]);
-    if (opt.rot) m.rotation.set(opt.rot[0], opt.rot[1], opt.rot[2]);
-    if (opt.outline !== false) {
-      const o = new T.Mesh(geo, outlineMat);
-      const k = opt.scale ? 1 / Math.min(opt.scale[0], opt.scale[1], opt.scale[2]) : 1;
-      if (k !== 1) { o.material = outlineMat.clone(); o.material.uniforms = { w: { value: STYLE.outline * k * (opt.ow || 1) }, c: outlineMat.uniforms.c }; }
-      m.add(o);
-    }
-    return m;
-  }
-  const sph = (r) => new T.SphereGeometry(r, 28, 20);
+  const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
   const lerp = (a, b, t) => a + (b - a) * t;
-  const angLerp = (a, b, t) => { let d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI; return a + d * t; };
+  const angLerp = (a, b, t) => { const d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI; return a + d * t; };
+  /* büyüme aşamaları: yavru, genç, yetişkin, dev */
+  const STAGE = [{ s: 0.66, head: 1.38, leg: 0.8, body: 1.08 }, { s: 0.8, head: 1.2, leg: 0.9, body: 1.04 }, { s: 0.94, head: 1.06, leg: 1, body: 1 }, { s: 1.1, head: 1, leg: 1.04, body: 1 }];
+  /* Kangal boyası */
+  const PAL = { sandDark: [0.84, 0.64, 0.37], cream: [0.95, 0.83, 0.60], mask: [0.16, 0.11, 0.08] };
 
-  const STAGE = [{ s: 0.78, hs: 1.3, leg: 0.8 }, { s: 0.9, hs: 1.17, leg: 0.9 }, { s: 1.0, hs: 1.06, leg: 1 }, { s: 1.1, hs: 1.0, leg: 1.05 }];
-
-  function create(canvas) {
+  function create(canvas, onReady, onFail) {
     let renderer;
-    try { renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' }); } catch (e) { return null; }
+    try { renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' }); } catch (e) { setTimeout(() => onFail && onFail(), 0); return null; }
     renderer.setClearColor(0x000000, 0);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = T.SRGBColorSpace;
     const scene = new T.Scene();
-    const cam = new T.PerspectiveCamera(28, 1.3, 0.1, 50);
-    cam.position.set(0, 3.0, 8.6); cam.lookAt(0, 1.45, 0);
-    scene.add(new T.HemisphereLight(0xfff4e0, 0x6a5a48, 1.15));
-    const sun = new T.DirectionalLight(0xffffff, 1.6); sun.position.set(2.5, 5, 4); scene.add(sun);
+    const cam = new T.PerspectiveCamera(28, 1.3, 0.1, 80);
+    cam.position.set(0, 2.5, 6.6); cam.lookAt(0, 1.15, 0);
+    /* sıcak yan ışık (koyu temada tüyler parlar) */
+    scene.add(new T.HemisphereLight(0xfff1dc, 0x7a6650, 1.7));
+    const sun = new T.DirectionalLight(0xffe2b8, 2.8); sun.position.set(3.2, 4.5, 3.5); scene.add(sun);
+    const rim = new T.DirectionalLight(0xbcd2ff, 0.7); rim.position.set(-3, 2, -3); scene.add(rim);
+    const root = new T.Group(); scene.add(root);
+    const yaw = new T.Group(); root.add(yaw);
+    const shadow = new T.Mesh(new T.CircleGeometry(1.5, 32), new T.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 }));
+    shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.01; shadow.scale.set(1, 0.5, 1); root.add(shadow);
 
-    /* ---- model ---- */
-    const root = new T.Group(), model = new T.Group(); root.add(model); scene.add(root);
-    const body = new T.Group(); model.add(body);                 // gövde grubu (oturma / yatma için döner)
-    const torso = mk(sph(1), STYLE.cream, { scale: [1.1, 0.82, 0.85] }); torso.position.y = 0.95; body.add(torso);
-    const belly = mk(sph(1), STYLE.cream2, { scale: [0.7, 0.45, 0.6], outline: false }); belly.position.set(0.12, 0.62, 0); body.add(belly);
-    const haunch = mk(sph(0.5), STYLE.cream, { scale: [1, 0.9, 1.1] }); haunch.position.set(-0.55, 0.5, 0); haunch.visible = false; body.add(haunch);
-
-    const legs = [];
-    function leg(x, z, far) {
-      const g = new T.Group(); g.position.set(x, 0.72, z);
-      const l = mk(new T.CapsuleGeometry(0.2, 0.34, 6, 14), STYLE.cream); l.position.y = -0.3; g.add(l);
-      const paw = mk(sph(0.25), STYLE.cream2, { scale: [1.25, 0.62, 1.05] }); paw.position.set(0.1, -0.62, 0); g.add(paw);
-      body.add(g); legs.push(g); return g;
-    }
-    const lFR = leg(0.62, 0.42), lFL = leg(0.62, -0.42), lBR = leg(-0.62, 0.42), lBL = leg(-0.62, -0.42);
-
-    /* kuyruk */
-    const tailPivot = new T.Group(); tailPivot.position.set(-1.05, 1.05, 0); body.add(tailPivot);
-    const tcurve = new T.CatmullRomCurve3([new T.Vector3(0, 0, 0), new T.Vector3(-0.28, 0.12, 0), new T.Vector3(-0.46, 0.4, 0), new T.Vector3(-0.38, 0.75, 0)]);
-    const tail = mk(new T.TubeGeometry(tcurve, 14, 0.13, 10, false), STYLE.cream); tailPivot.add(tail);
-    const tailTip = mk(sph(0.14), STYLE.cream, { pos: [-0.38, 0.75, 0] }); tailPivot.add(tailTip);
-
-    /* kafa */
-    const headPivot = new T.Group(); headPivot.position.set(1.0, 1.55, 0); body.add(headPivot);
-    const head = new T.Group(); headPivot.add(head);
-    head.add(mk(sph(0.78), STYLE.cream));
-    const mask = mk(sph(0.74), STYLE.dark, { scale: [0.8, 0.92, 1.04], pos: [0.3, -0.06, 0], outline: false }); head.add(mask);
-    const muzzle = mk(sph(0.46), STYLE.dark, { scale: [1.12, 0.78, 0.98], pos: [0.62, -0.22, 0] }); head.add(muzzle);
-    const nose = mk(sph(0.14), 0x0f0905, { scale: [1.1, 0.85, 1.2], pos: [1.07, -0.08, 0], outline: false }); head.add(nose);
-    const noseHi = mk(sph(0.04), 0xffffff, { pos: [1.14, -0.02, 0.05], outline: false, mat: new T.MeshBasicMaterial({ color: 0xffffff }) }); head.add(noseHi);
-    const mouth = mk(sph(0.2), 0x7a2a36, { scale: [1.3, 0.55, 1.0], pos: [0.78, -0.4, 0], outline: false }); mouth.visible = false; head.add(mouth);
-    const tongue = mk(sph(0.14), STYLE.pink, { scale: [1.2, 0.5, 0.9], pos: [0.78, -0.47, 0], outline: false }); head.add(tongue);
-    const cheeks = [];
-    const eyes = [], pupils = [], brows = [], ears = [], lids = [];
-    [1, -1].forEach(z => {
-      const eg = new T.Group(); eg.position.set(0.8, 0.14, 0.34 * z); head.add(eg);
-      const white = mk(sph(0.27), 0xffffff, { scale: [0.6, 1.08, 0.95], ow: 0.7 }); white.rotation.y = 0; eg.add(white);
-      const pup = mk(sph(0.17), 0x120a06, { pos: [0.1, 0, 0.012 * z], scale: [0.55, 1, 1], outline: false }); eg.add(pup);
-      const hi = mk(sph(0.045), 0xffffff, { pos: [0.15, 0.08, 0.05 * z], outline: false, mat: new T.MeshBasicMaterial({ color: 0xffffff }) }); eg.add(hi);
-      const hi2 = mk(sph(0.022), 0xffffff, { pos: [0.15, -0.07, -0.05 * z], outline: false, mat: new T.MeshBasicMaterial({ color: 0xffffff }) }); eg.add(hi2);
-      eyes.push(eg); pupils.push(pup);
-      const lid = mk(sph(0.28), STYLE.dark, { scale: [0.64, 1.1, 1], pos: [0.01, 0.0, 0], outline: false }); lid.visible = false; eg.add(lid); lids.push(lid);
-      const bw = new T.Group(); bw.position.set(0.72, 0.47, 0.33 * z); head.add(bw);
-      bw.add(mk(new T.CapsuleGeometry(0.06, 0.2, 4, 8), 0xf6dba0, { rot: [Math.PI / 2, 0, 0] }));
-      brows.push(bw);
-      const ear = new T.Group(); ear.position.set(-0.1, 0.5, 0.58 * z); head.add(ear);
-      ear.add(mk(sph(0.34), STYLE.dark, { scale: [0.72, 1.35, 0.32], pos: [0, -0.3, 0] }));
-      ears.push(ear);
-      const ch = mk(sph(0.1), 0xff8aa0, { scale: [0.3, 0.7, 1], pos: [0.72, -0.12, 0.44 * z], outline: false, mat: new T.MeshBasicMaterial({ color: 0xff8aa0, transparent: true, opacity: 0.0 }) }); head.add(ch); cheeks.push(ch);
-    });
-    /* kitap (kitaplı poz) */
-    const book = new T.Group(); book.visible = false; book.position.set(1.55, 0.35, 0); book.rotation.z = -0.15;
-    book.add(mk(new T.BoxGeometry(0.34, 0.5, 0.62), 0xd8546a));
-    book.add(mk(new T.BoxGeometry(0.3, 0.44, 0.54), 0xfff8e8, { pos: [0.04, 0, 0], outline: false }));
-    model.add(book);
-    /* yer gölgesi */
-    const shadow = new T.Mesh(new T.CylinderGeometry(1.5, 1.5, 0.02, 32), new T.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22 }));
-    shadow.scale.set(1, 1, 0.55); shadow.position.y = 0.01; root.add(shadow);
-
-    /* ---- durum ve animasyon ---- */
+    const api = { renderer, ready: false };
+    let model = null, mixer = null, clips = {}, acts = {}, curClip = '', B = null;
     let cur = { stage: 0, mood: 'happy', pose: 'stand', dir: 1 };
-    const J = { bodyZ: 0, bodyY: 0, headZ: 0, headY: 0, mouth: 0, tongue: 1, tailMode: 0, eyeShut: 0, browA: 0, browLift: 0, earA: 0, legTuck: 0, hind: 0, face: -0.5, cheek: 0, lookY: 0 };
+    const J = { jaw: 0, earA: 0, browA: 0, lidShut: 0, tailMode: 0, headPitch: 0, lookDown: 0 };
     let tgt = Object.assign({}, J);
-    let tNow = 0, run = false, raf = 0, last = 0, phase = 0, rotY = -0.8;
-    function targets() {
-      const p = cur.pose, m = cur.mood, sad = m === 'sad', joy = m === 'joy';
-      const t = { bodyZ: 0, bodyY: 0, headZ: 0, headY: 0, mouth: 0, tongue: 1, tailMode: 0, eyeShut: 0, browA: 0, browLift: 0, earA: 0, legTuck: 0, hind: 0, cheek: 0, lookY: 0 };
-      if (p === 'sit' || p === 'book' || p === 'yawn') { t.bodyZ = 0.62; t.bodyY = -0.18; t.headZ = -0.5; t.headY = 0.1; t.hind = 1; }
-      if (p === 'lie') { t.bodyY = -0.36; t.headZ = 0.25; t.headY = -0.5; t.hind = 1; t.legTuck = 1; }
-      if (p === 'sniff') { t.headZ = -0.5; t.headY = -0.28; }
-      if (p === 'jump') { t.legTuck = 0.8; t.bodyZ = 0.12; }
-      if (p === 'yawn') { t.mouth = 1; t.eyeShut = 1; t.tongue = 1; t.headZ -= 0.35; }
-      if (p === 'book') { t.headZ += 0.55; t.lookY = -1; }
-      if (sad) { t.tailMode = 2; t.browA = -1; t.earA = 1; t.tongue = 0; t.headZ += 0.2; t.mouth = Math.max(t.mouth, 0); }
-      else if (joy) { t.tailMode = 1; t.browA = 1; t.browLift = 1; t.earA = -0.6; t.mouth = Math.max(t.mouth, 0.7); t.eyeShut = 1; t.cheek = 0.6; }
-      else { t.mouth = Math.max(t.mouth, (p === 'sit' || p === 'lie' || p === 'book' || p === 'sniff') ? 0 : 0.5); t.browLift = 0.2; }
-      if (p === 'run') t.tailMode = 1;
-      if (p === 'lie') t.tailMode = 2;
-      if (p === 'book' && !sad) t.mouth = 0;
-      if (p === 'sniff') t.mouth = 0;
-      return t;
+    let run = false, raf = 0, last = 0, tNow = 0, phase = 0, rotY = Math.PI / 2 - 0.55, lastDraw = 0, footBones = [], baseScale = 1, baseY = 0;
+    const tmp = new T.Vector3(), qa = new T.Quaternion(), ea = new T.Euler(), baseP = new Map();
+
+    function findBones(skel) {
+      const g = re => skel.bones.filter(b => re.test(b.name));
+      const one = re => g(re)[0] || null;
+      B = {
+        head: one(/^head_jnt/), jaw: one(/^jaw_jnt/), neck: [one(/^neck_base_jnt/), one(/^neck_mid_jnt/)].filter(Boolean),
+        tail: [1, 2, 3, 4, 5, 6, 7].map(i => one(new RegExp('^tail_' + i + '_jnt(?!.*end)'))).filter(Boolean),
+        earR: one(/^R_ear_base_jnt/), earL: one(/^L_ear_base_jnt/), earRt: one(/^R_ear_tip_jnt(?!.*end)/), earLt: one(/^L_ear_tip_jnt(?!.*end)/),
+        browR: [1, 2, 3, 4, 5].map(i => one(new RegExp('^R_brow_' + i + '_jnt(?!.*end)'))), browL: [1, 2, 3, 4, 5].map(i => one(new RegExp('^L_brow_' + i + '_jnt(?!.*end)'))),
+        lidR: one(/^R_upper_lid_jnt(?!.*(end|base))/), lidL: one(/^L_upper_lid_jnt(?!.*(end|base))/),
+        hipR: one(/^R_hip_jnt/), hipL: one(/^L_hip_jnt/), kneeR: one(/^R_knee_jnt/), kneeL: one(/^L_knee_jnt/),
+        shR: one(/^R_shoulder_jnt/), shL: one(/^L_shoulder_jnt/), elbR: one(/^R_elbow_jnt/), elbL: one(/^L_elbow_jnt/),
+        spine: one(/^spine_1_jnt/),
+        toes: [/^RB_toes_jnt/, /^LB_toes_jnt/, /^RF_toes_jnt/, /^LF_toes_jnt/].map(r => one(r)).filter(Boolean)
+      };
+      footBones = B.toes;
+    }
+
+    /* Kangal boyası: tüy dokusunun parlaklığını kum/krem tonlarına çevirir, yüz ve kulakları koyulaştırır */
+    function paint(mesh) {
+      const geo = mesh.geometry, sk = mesh.skeleton, n = geo.attributes.position.count;
+      const bi = sk.bones.map(b => b.name);
+      const idxOf = re => { const s = new Set(); bi.forEach((nm, i) => { if (re.test(nm)) s.add(i); }); return s; };
+      const faceSet = idxOf(/^(jaw_jnt|tongue|[RL]_lower_lip|[RL]_upperlip|nose_jnt|[RL]_nostril|[RL]_whisker|[RL]_mouth_corner)/);
+      const earSet = idxOf(/^[RL]_ear/);
+      const headI = bi.findIndex(nm => /^head_jnt/.test(nm));
+      const inv = sk.boneInverses[headI];
+      const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight, pos = geo.attributes.position;
+      const mask = new Float32Array(n), v = new T.Vector3();
+      for (let i = 0; i < n; i++) {
+        let f = 0, e = 0, h = 0;
+        for (let k = 0; k < 4; k++) {
+          const w = sw.getComponent(i, k), j = si.getComponent(i, k);
+          if (faceSet.has(j)) f += w; else if (earSet.has(j)) e += w; else if (j === headI) h += w;
+        }
+        let m = Math.max(f, e);
+        if (h > 0.05) { v.fromBufferAttribute(pos, i).applyMatrix4(inv); const front = clampN((v.z - 7) / 6, 0, 1); m = Math.max(m, h * front); }
+        mask[i] = clampN(m, 0, 1);
+      }
+      geo.setAttribute('kmask', new T.BufferAttribute(mask, 1));
+      const mat = mesh.material;
+      mat.onBeforeCompile = sh => {
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float kmask;\nvarying float vK;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvK = kmask;');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vK;')
+          .replace('#include <map_fragment>', `#include <map_fragment>
+          {
+            vec3 c = diffuseColor.rgb;
+            float L = dot(c, vec3(0.299, 0.587, 0.114));
+            float t = smoothstep(0.4, 0.82, L);
+            vec3 base = mix(vec3(${PAL.sandDark.join(',')}), vec3(${PAL.cream.join(',')}), t);
+            float detail = clamp(L / mix(0.5, 0.92, t), 0.7, 1.3);
+            vec3 col = base * detail;
+            col = mix(c, col, smoothstep(0.16, 0.3, L));
+            col = mix(col, vec3(${PAL.mask.join(',')}) * (0.6 + 0.8 * L), smoothstep(0.25, 0.7, vK));
+            diffuseColor.rgb = col;
+          }`);
+      };
+      mat.needsUpdate = true; mat.side = T.FrontSide; mat.roughness = 0.9;
+    }
+
+    function setup(gltf) {
+      model = gltf.scene;
+      let skin = null;
+      model.traverse(o => { if (o.isSkinnedMesh) { skin = o; o.frustumCulled = false; } });
+      if (!skin) throw new Error('mesh yok');
+      paint(skin);
+      findBones(skin.skeleton);
+      gltf.animations.forEach(a => { clips[a.name.replace(/^0\|/, '').replace(/_0$/, '')] = a; });
+      mixer = new T.AnimationMixer(model);
+      yaw.add(model);
+      acts.standing = mixer.clipAction(clips.standing); acts.standing.play(); mixer.setTime(0); model.updateMatrixWorld(true);
+      const bb = new T.Box3().setFromObject(model); const hgt = bb.max.y - bb.min.y;
+      baseScale = 2.3 / hgt; model.scale.setScalar(baseScale); baseY = -bb.min.y * baseScale; model.position.y = baseY;
+      model.updateMatrixWorld(true);
+      skin.skeleton.bones.forEach(b => { baseP.set(b, b.position.clone()); });
+      ['sitting', 'rollover', 'shake', 'play_dead'].forEach(n => { if (clips[n]) acts[n] = mixer.clipAction(clips[n]); });
+      curClip = 'standing'; applyStage(); tgt = targets();
+      api.ready = true; onReady && onReady();
+    }
+    new T.GLTFLoader().load(window.DOG_GLB || 'dog.glb', gl => { try { setup(gl); } catch (e) { onFail && onFail(); } }, undefined, () => onFail && onFail());
+
+    function playClip(name) {
+      if (name === curClip || !acts[name]) return;
+      const a = acts[name], p = acts[curClip];
+      a.reset(); a.enabled = true; a.setEffectiveWeight(1); a.setLoop(T.LoopRepeat, Infinity);
+      if (name === 'rollover') { a.time = 4.0; a.timeScale = 0.1; } else a.timeScale = name === 'standing' ? 0.6 : 1;
+      a.play(); if (p) p.crossFadeTo(a, 0.5, false);
+      curClip = name;
     }
     function applyStage() {
+      if (!B) return;
       const s = STAGE[cur.stage];
-      model.scale.setScalar(s.s);
-      head.scale.setScalar(s.hs / 1.0);
-      headPivot.position.x = 0.95 + (s.hs - 1) * 0.35;
-      legs.forEach(g => g.scale.y = s.leg);
+      if (B.head) B.head.scale.setScalar(s.head);
+      [B.hipR, B.hipL, B.shR, B.shL].forEach(b => { if (b) b.scale.setScalar(s.leg); });
+      if (B.spine) B.spine.scale.set(s.body, s.body, s.body);
+      root.scale.setScalar(s.s);
     }
+    function targets() {
+      const p = cur.pose, m = cur.mood, sad = m === 'sad', joy = m === 'joy';
+      const t = { jaw: 0.12, earA: 0, browA: 0, lidShut: 0, tailMode: 0, headPitch: 0, lookDown: 0 };
+      if (joy) { t.jaw = 0.5; t.earA = -0.3; t.browA = 1; t.tailMode = 1; }
+      else if (sad) { t.jaw = 0; t.earA = 1; t.browA = -1; t.tailMode = 2; }
+      if (p === 'yawn') { t.jaw = 1; t.lidShut = 1; }
+      if (p === 'sniff') { t.headPitch = 0.65; t.jaw = 0; }
+      if (p === 'book') { t.lookDown = 1; t.jaw = 0; }
+      if (p === 'run') t.tailMode = Math.max(t.tailMode, 1);
+      if (p === 'jump') { t.jaw = 0.7; t.tailMode = 1; }
+      return t;
+    }
+    function clipFor() {
+      const p = cur.pose;
+      if (p === 'lie') return 'rollover';
+      if (p === 'sit' || p === 'book' || p === 'yawn') return 'sitting';
+      return 'standing';
+    }
+    function rot(b, x, y, z) { if (!b) return; ea.set(x, y, z, 'XYZ'); qa.setFromEuler(ea); b.quaternion.multiply(qa); }
+
+    function procedural(dt) {
+      if (!B) return;
+      const p = cur.pose, moving = p === 'walk' || p === 'run';
+      const sp = p === 'run' ? 14 : 8; if (moving) phase += dt * sp;
+      const amp = moving ? (p === 'run' ? 0.36 : 0.28) : 0;
+      const s1 = Math.sin(phase) * amp, s2 = Math.sin(phase + Math.PI) * amp;
+      const tuck = p === 'jump' ? 0.9 : 0, pos = v => Math.max(0, v);
+      if (moving || tuck) {
+        rot(B.hipR, s1 + tuck * 0.6, 0, 0); rot(B.hipL, s2 + tuck * 0.6, 0, 0);
+        rot(B.kneeR, -pos(-s1) * 1.1 - tuck * 0.7, 0, 0); rot(B.kneeL, -pos(-s2) * 1.1 - tuck * 0.7, 0, 0);
+        rot(B.shR, s2 - tuck * 0.5, 0, 0); rot(B.shL, s1 - tuck * 0.5, 0, 0);
+        rot(B.elbR, pos(-s2) * 1.0 + tuck * 0.6, 0, 0); rot(B.elbL, pos(-s1) * 1.0 + tuck * 0.6, 0, 0);
+      }
+      const wag = J.tailMode === 1 ? Math.sin(tNow * 20) * 0.5 : J.tailMode === 2 ? 0 : Math.sin(tNow * 4.5) * 0.18;
+      const lift = J.tailMode === 2 ? 0.9 : J.tailMode === 1 ? -0.1 : 0;
+      B.tail.forEach((b, i) => rot(b, lift * 0.25, wag * (0.4 + i * 0.1) * 0.5, 0));
+      if (B.jaw) rot(B.jaw, J.jaw * 0.55, 0, 0);
+      if (B.head) rot(B.head, J.headPitch * 0.5 + J.lookDown * 0.38, Math.sin(tNow * 0.8) * 0.05, 0);
+      B.neck.forEach(b => rot(b, J.headPitch * 0.25 + J.lookDown * 0.12, 0, 0));
+      [B.earR, B.earL].forEach((b, i) => { if (b) rot(b, J.earA * 0.55, 0, (i ? 1 : -1) * J.earA * 0.7); });
+      [B.earRt, B.earLt].forEach((b, i) => { if (b) rot(b, J.earA * 0.35, 0, (i ? 1 : -1) * J.earA * 0.3); });
+      [B.browR, B.browL].forEach(arr => arr.forEach((b, i) => {
+        if (!b) return; const bp = baseP.get(b);
+        const inner = (4 - i) / 4;
+        const dy = J.browA < 0 ? (-J.browA) * (inner * 1.8 - 0.9) : J.browA * 1.1;
+        b.position.y = bp.y + dy;
+      }));
+      const shut = Math.max(J.lidShut, (tNow % 4.3) > 4.2 ? 1 : 0);
+      [B.lidR, B.lidL].forEach(b => { if (b) rot(b, shut * 1.0, 0, 0); });
+    }
+
     function frame(now) {
       raf = requestAnimationFrame(frame);
-      const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now; tNow += dt;
-      const k = 1 - Math.pow(0.0006, dt);
-      for (const key in J) if (key !== 'face') J[key] = lerp(J[key], tgt[key], k);
-      const p = cur.pose, moving = p === 'walk' || p === 'run';
-      const sp = p === 'run' ? 17 : 9; if (moving) phase += dt * sp;
-      const amp = moving ? (p === 'run' ? 0.85 : 0.55) : 0;
-      const sw = Math.sin(phase) * amp;
-      /* yön: kameraya hafif dönük */
-      const want = cur.dir > 0 ? -0.8 : Math.PI + 0.8;
-      rotY = angLerp(rotY, want, 1 - Math.pow(0.0001, dt)); model.rotation.y = rotY;
-      /* gövde */
-      const bounce = moving ? Math.abs(Math.sin(phase)) * (p === 'run' ? 0.16 : 0.07) : Math.sin(tNow * 2) * 0.012;
-      body.rotation.z = J.bodyZ + (p === 'run' ? Math.sin(phase * 2) * 0.05 : 0);
-      body.position.y = J.bodyY + bounce;
-      body.position.x = J.bodyZ * -0.35;
-      /* bacaklar */
-      const tuck = J.legTuck;
-      const lp = (g, a, hind) => { g.rotation.z = a * (1 - tuck) + (hind ? 1.2 : -1.2) * tuck * 0.9; const hs = 1 - 0.55 * tuck; g.scale.y = STAGE[cur.stage].leg * hs; g.visible = !(hind && J.hind > 0.6); };
-      lp(lFR, sw); lp(lBL, sw, true); lp(lFL, -sw); lp(lBR, -sw, true);
-      haunch.visible = J.hind > 0.6; haunch.position.y = 0.6 - J.bodyY * 0.2;
-      /* kuyruk */
-      const wag = J.tailMode === 1 ? Math.sin(tNow * 22) * 0.75 : J.tailMode === 2 ? 0 : Math.sin(tNow * 5) * 0.28;
-      tailPivot.rotation.y = wag; tailPivot.rotation.z = J.tailMode === 2 ? -1.35 : J.tailMode === 1 ? 0.15 : 0;
-      /* kafa */
-      headPivot.position.y = 1.55 + J.headY + (moving ? Math.sin(phase * 2) * 0.03 : 0);
-      head.rotation.z = J.headZ + (p === 'book' ? Math.sin(tNow * 1.2) * 0.04 : 0);
-      head.rotation.y = Math.sin(tNow * 0.9) * 0.08 + (p === 'sniff' ? Math.sin(tNow * 10) * 0.05 : 0);
-      mouth.visible = J.mouth > 0.15; mouth.scale.set(1.3, 0.2 + J.mouth * 0.9, 1.0); mouth.position.y = -0.38 - J.mouth * 0.07;
-      tongue.visible = J.tongue > 0.3 && J.mouth > 0.15; tongue.position.y = -0.44 - J.mouth * 0.14;
-      cheeks.forEach(c => c.material.opacity = J.cheek);
-      /* gözler: sevinçte/esnemede kısık ^ , kırpma */
-      const blink = (Math.sin(tNow * 1.3) > 0.992 || (tNow % 4.2) > 4.12) ? 1 : 0;
-      const shut = Math.max(J.eyeShut, blink);
-      eyes.forEach((e, i) => { e.scale.y = 1 - 0.88 * shut; e.position.y = 0.12 - 0.04 * shut; pupils[i].position.y = J.lookY * 0.06; });
-      /* kaşlar */
-      brows.forEach((b, i) => {
-        const z = i === 0 ? 1 : -1;   // üzgün: iç uçlar yukarı; sevinç: kavisli ve yukarıda
-        b.position.y = 0.5 + J.browLift * 0.08;
-        b.rotation.set(z * (J.browA < 0 ? 0.6 * -J.browA : -0.12 * J.browA), 0, J.browA < 0 ? -0.1 : 0.1 * J.browA);
-      });
-      ears.forEach((e, i) => { const z = i === 0 ? 1 : -1; e.rotation.x = z * (0.12 + J.earA * 0.5); e.rotation.z = -J.earA * 0.12 + Math.sin(tNow * 3 + i) * (moving ? 0.1 : 0.015) * (p === 'run' ? 3 : 1); });
-      book.visible = p === 'book'; book.position.y = 0.35 - J.bodyY * 0.2;
-      shadow.scale.x = 1 + J.bodyZ * -0.1; shadow.position.x = -0.1;
+      if (now - lastDraw < 31) return;      // ~30 kare/sn: pil dostu
+      const dt = Math.min(0.06, (now - (last || now)) / 1000); last = now; lastDraw = now; tNow += dt;
+      draw(dt);
+    }
+    function draw(dt) {
+      if (!api.ready) return;
+      const k = 1 - Math.pow(0.002, dt);
+      for (const key in J) J[key] = lerp(J[key], tgt[key], k);
+      playClip(clipFor());
+      const moving = cur.pose === 'walk' || cur.pose === 'run' || cur.pose === 'jump';
+      if (curClip === 'standing') acts.standing.timeScale = moving ? 0 : 0.6;
+      mixer.update(dt);
+      procedural(dt);
+      const face = cur.dir > 0 ? Math.PI / 2 - 0.55 : -(Math.PI / 2 - 0.55);
+      rotY = angLerp(rotY, cur.front ? 0.12 : face, 1 - Math.pow(0.0005, dt));
+      yaw.rotation.y = rotY;
+      /* ayaklar yere bassın */
+      model.position.y = baseY; model.updateMatrixWorld(true);
+      let minY = 1e9; footBones.forEach(b => { b.getWorldPosition(tmp); minY = Math.min(minY, tmp.y); });
+      if (isFinite(minY)) model.position.y = baseY - (minY - 0.03) / root.scale.x;
+      model.position.y += (cur.pose === 'run' ? Math.abs(Math.sin(phase)) * 0.09 : cur.pose === 'walk' ? Math.abs(Math.sin(phase)) * 0.03 : 0);
       renderer.render(scene, cam);
     }
     function resize(w, h) { renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
-    return {
+    Object.assign(api, {
       resize,
       set(o) { Object.assign(cur, o); if (o.stage !== undefined) applyStage(); tgt = targets(); },
-      start() { if (run) return; run = true; last = performance.now(); raf = requestAnimationFrame(frame); },
+      start() { if (run) return; run = true; last = 0; raf = requestAnimationFrame(frame); },
       stop() { run = false; cancelAnimationFrame(raf); },
-      still() { frame(performance.now()); cancelAnimationFrame(raf); },
-      snap() { Object.keys(tgt).forEach(k => J[k] = tgt[k]); rotY = cur.dir > 0 ? -0.8 : Math.PI + 0.8; },
-      renderer, STYLE
-    };
+      still(dt) { draw(dt || 0.03); },
+      snap() { Object.keys(tgt).forEach(k => J[k] = tgt[k]); rotY = cur.dir > 0 ? Math.PI / 2 - 0.55 : -(Math.PI / 2 - 0.55); },
+      _cam: cam
+    });
+    return api;
   }
-  window.okuyucuDog3D = { create, STYLE };
-  window.okuyucuToon = { STYLE, mk, toon, grad, outlineMat };   // gül aynı stili kullanacak
+  window.okuyucuDog3D = { create };
 })();
