@@ -19,11 +19,11 @@
     return d ? {
       l1: mix('#b7e6a0', '#cdbd86', wk), l2: mix('#5fae6e', '#9c8a50', wk), l3: mix('#1f6b45', '#6a5a30', wk),
       s1: mix('#7fb86c', '#a8985f', wk), s2: mix('#2f7a4a', '#6d5c35', wk),
-      r1: mix('#ffd9e2', '#d9c2c8', wk), r2: mix('#ff6f93', '#b98e98', wk), r3: mix('#c2214f', '#6e4d57', wk), dark: true
+      r1: mix('#ffb3c4', '#d9c2c8', wk), r2: mix('#ee3f6b', '#b98e98', wk), r3: mix('#9a1238', '#6e4d57', wk), dark: true
     } : {
       l1: mix('#bfe0a2', '#ddd09a', wk), l2: mix('#6aa862', '#b9a45c', wk), l3: mix('#23603b', '#76622f', wk),
       s1: mix('#7ea25f', '#a8985f', wk), s2: mix('#3a5e34', '#6d5c35', wk),
-      r1: mix('#ffd6e0', '#dcc6ca', wk), r2: mix('#f0638a', '#bb929c', wk), r3: mix('#a8143f', '#715059', wk), dark: false
+      r1: mix('#ff9db4', '#dcc6ca', wk), r2: mix('#e0345f', '#bb929c', wk), r3: mix('#8a0e30', '#715059', wk), dark: false
     };
   };
   let CUR = { P: palette(0), U: '' };
@@ -59,6 +59,8 @@
       `<radialGradient id="gl${U}" cx=".42" cy=".5" r=".7"><stop offset="0" stop-color="${P.l1}"/><stop offset=".55" stop-color="${P.l2}"/><stop offset="1" stop-color="${P.l3}"/></radialGradient>` +
       `<radialGradient id="rg${U}" cx=".5" cy=".62" r=".72"><stop offset="0" stop-color="${P.r1}"/><stop offset=".55" stop-color="${P.r2}"/><stop offset="1" stop-color="${P.r3}"/></radialGradient>` +
       `<linearGradient id="pt${U}" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${P.r3}"/><stop offset=".5" stop-color="${P.r2}"/><stop offset="1" stop-color="${P.r1}"/></linearGradient>` +
+      `<linearGradient id="pb${U}" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${P.r3}"/><stop offset="1" stop-color="${P.r2}"/></linearGradient>` +
+      `<linearGradient id="pc${U}" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${P.r3}"/><stop offset=".55" stop-color="${P.r2}"/><stop offset="1" stop-color="${P.r1}"/></linearGradient>` +
       `<linearGradient id="sg${U}" x1="0" x2="1"><stop offset="0" stop-color="${P.s1}"/><stop offset="1" stop-color="${P.s2}"/></linearGradient>` +
       `<linearGradient id="pg${U}" x1="0" x2="1"><stop offset="0" stop-color="#f0a77a"/><stop offset=".5" stop-color="#d27a4c"/><stop offset="1" stop-color="#a24f2d"/></linearGradient>` +
       '</defs>';
@@ -114,27 +116,20 @@
         `<path d="M${f(-r * .42)},${f(-r * .25)}Q${f(-r * .3)},${f(-r * .85)} ${f(-r * .05)},${f(-r * 1.08)}" stroke="${P.r1}" stroke-opacity=".7" fill="none" stroke-width="1.1" stroke-linecap="round"/></g>`;
     }
     if (oo > 0.01) {
-      const sz = .8 + .2 * o;
-      // üstten görünüş: iç içe geçmiş halkalar halinde taç yaprakları (dıştan içe)
-      const ring = (n, dist, rx, ry, off) => {
-        let q = '';
-        for (let i = 0; i < n; i++) {
-          const ang = off + i * 360 / n + (R() - .5) * 8, rad = ang * Math.PI / 180;
-          const w = rx * (1 + (R() - .5) * .12), h = ry * (1 + (R() - .5) * .12);
-          const d = `M${f(-w)},0C${f(-w * 1.1)},${f(-h * 1.05)} ${f(-w * .4)},${f(-h * 1.28)} 0,${f(-h * 1.2)}C${f(w * .4)},${f(-h * 1.28)} ${f(w * 1.1)},${f(-h * 1.05)} ${f(w)},0C${f(w * .8)},${f(h * .5)} ${f(-w * .8)},${f(h * .5)} ${f(-w)},0Z`;
-          q += `<g transform="translate(${f(Math.cos(rad) * dist)} ${f(Math.sin(rad) * dist)}) rotate(${f(ang + 90)})"><path d="${d}" fill="url(#pt${U})"/>` +
-            `<path d="${d}" fill="none" stroke="${P.r3}" stroke-opacity=".5" stroke-width=".7"/>` +
-            `<path d="M${f(-w * .7)},${f(-h * .85)}C${f(-w * .35)},${f(-h * 1.18)} ${f(w * .35)},${f(-h * 1.18)} ${f(w * .7)},${f(-h * .85)}" stroke="${P.r1}" stroke-opacity="${P.dark ? .8 : .7}" stroke-width="${f2(Math.max(.7, r * .05))}" fill="none" stroke-linecap="round"/></g>`;
-        }
-        return q;
-      };
-      const k = sz;
-      let g = `<circle r="${f(r * 1.0 * k)}" fill="${P.r3}" opacity=".3"/>`;
-      g += ring(6, r * .6 * k, r * .52 * k, r * .5 * k, -90);
-      g += ring(5, r * .4 * k, r * .42 * k, r * .42 * k, -54);
-      g += ring(4, r * .22 * k, r * .3 * k, r * .32 * k, -90);
-      g += `<circle r="${f(r * .17)}" fill="url(#rg${U})"/>` +
-        `<path d="M0,${f(-r * .02)}C${f(r * .1)},${f(-r * .12)} ${f(r * .16)},${f(r * .02)} ${f(r * .04)},${f(r * .1)}C${f(-r * .08)},${f(r * .15)} ${f(-r * .13)},${f(-r * .04)} ${f(-r * .02)},${f(-r * .1)}" stroke="${P.r3}" stroke-opacity=".75" stroke-width=".9" fill="none" stroke-linecap="round"/>`;
+      // üstten görünüş: altın açıyla (137,5°) sarmal dizilmiş taç yaprakları, her yaprak altındakine gölge düşürür
+      const n = 15, GA = 137.508, ks = .8 + .2 * o;
+      let g = `<ellipse cx="0" cy="${f(r * .12)}" rx="${f(r * 1.02 * ks)}" ry="${f(r * .98 * ks)}" fill="#000" opacity="${P.dark ? .3 : .09}"/>`;
+      for (let q = n - 1; q >= 0; q--) {
+        const t = q / (n - 1), ang = q * GA + 20, rad = ang * Math.PI / 180;
+        const dist = r * ks * (.66 * Math.pow(t, .8)), w = r * ks * (.2 + .34 * Math.pow(t, .7)), h = w * (.92 + .1 * Math.sin(q * 2.3));
+        const d = `M${f(-w)},0C${f(-w * 1.12)},${f(-h * 1.1)} ${f(-w * .45)},${f(-h * 1.34)} 0,${f(-h * 1.24)}C${f(w * .45)},${f(-h * 1.34)} ${f(w * 1.12)},${f(-h * 1.1)} ${f(w)},0C${f(w * .85)},${f(h * .62)} ${f(-w * .85)},${f(h * .62)} ${f(-w)},0Z`;
+        const tr = `translate(${f(Math.cos(rad) * dist)} ${f(Math.sin(rad) * dist)}) rotate(${f(ang + 90)})`;
+        g += `<g transform="${tr}"><path d="${d}" transform="translate(0 ${f(-w * .06)}) scale(1.04)" fill="${P.r3}" opacity=".5"/>` +
+          `<path d="${d}" fill="url(#pt${U})"/>` +
+          `<path d="${d}" fill="none" stroke="${P.r3}" stroke-opacity=".55" stroke-width=".6"/>` +
+          `<path d="M${f(-w * .8)},${f(-h * .78)}C${f(-w * .4)},${f(-h * 1.2)} ${f(w * .4)},${f(-h * 1.2)} ${f(w * .8)},${f(-h * .78)}" stroke="${P.r1}" stroke-opacity="${P.dark ? .85 : .75}" stroke-width="${f2(Math.max(.6, r * .045))}" fill="none" stroke-linecap="round"/></g>`;
+      }
+      g += `<circle r="${f(r * .07)}" fill="${P.r3}" opacity=".7"/>`;
       body += `<g opacity="${f2(oo)}">${g}</g>`;
     }
     const inner = `<g transform="rotate(${f(tilt)})">${body}</g>`;
