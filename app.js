@@ -271,6 +271,7 @@ function renderGoal() {
   const g = getGoal();
   if (g.on) {
     const t = today(), cur = g.type === 'sure' ? Math.floor(t.sec / 60) : Math.floor(t.pg), frac = clamp(cur / g.value, 0, 1);
+    if (frac >= 1 && window.okuyucuDog) window.okuyucuDog.goalDone();   // köpek sevinir (günde bir kez)
     box.append(h('div', { class: 'ssg' },
       h('div', { class: 'gl' }, h('span', {}, 'Bugün ' + cur + ' / ' + g.value + ' ' + (g.type === 'sure' ? 'dk' : 'sayfa') + (frac >= 1 ? ' ✓' : '')),
         h('button', { class: 'ssedit', onclick: openGoalMenu }, 'Düzenle')),
@@ -1593,7 +1594,10 @@ function showSettings() {
   const sw = h('div', { class: 'switch' + (lsGet('wake', true) ? ' on' : '') }, h('i'));
   const wrow = h('button', { class: 'item', onclick: () => { const v = !lsGet('wake', true); lsSet('wake', v); sw.classList.toggle('on', v); if (!v) releaseWake(); } },
     h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Ekran açık kalsın')), sw);
-  b.append(h('div', { class: 'list' }, wrow));
+  const dsw = h('div', { class: 'switch' + (lsGet('dogSound', true) ? ' on' : '') }, h('i'));
+  const drow = h('button', { class: 'item', onclick: () => { const v = !lsGet('dogSound', true); lsSet('dogSound', v); dsw.classList.toggle('on', v); if (v && window.okuyucuDog) window.okuyucuDog.bark(1, 1); } },
+    h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Köpek sesi'), h('div', { class: 'l2' }, 'Köpeğe dokununca havlar.')), dsw);
+  b.append(h('div', { class: 'list' }, wrow, drow));
   if (deskMQ.matches) {
     b.append(h('h4', { class: 'sec' }, 'Okuma genişliği (bilgisayar)'));
     const cs = h('div', { class: 'seg' });
@@ -1738,7 +1742,7 @@ async function buildBackup() {
   saveDaily();
   return JSON.stringify({ app: 'kitap-okuyucu', version: 4, date: Date.now(), books, sessions, daily: DAILY, goal: getGoal(),
     ach: { earned: getAch().earned, pending: getAch().pending || [] }, bestStreak: lsGet('bestStreak', 0),
-    prefs: { theme: lsGet('theme', 'mavi'), bright: lsGet('bright', 100), warm: lsGet('warm', 0), achSound: lsGet('achSound', true), wake: lsGet('wake', true), backupFreq: lsGet('backupFreq', 'hafta'), zoom: lsGet('zoom', 1), tourDone: lsGet('tourDone', false), tourOffered: lsGet('tourOffered', false), driveAuto: driveAutoOn(), firstRun: lsGet('firstRun', null), driveClientId: lsGet('driveClientId', ''), driveAskDays: driveAskDays() } });
+    prefs: { theme: lsGet('theme', 'mavi'), bright: lsGet('bright', 100), warm: lsGet('warm', 0), achSound: lsGet('achSound', true), dogSound: lsGet('dogSound', true), wake: lsGet('wake', true), backupFreq: lsGet('backupFreq', 'hafta'), zoom: lsGet('zoom', 1), tourDone: lsGet('tourDone', false), tourOffered: lsGet('tourOffered', false), driveAuto: driveAutoOn(), firstRun: lsGet('firstRun', null), driveClientId: lsGet('driveClientId', ''), driveAskDays: driveAskDays() } });
 }
 async function doBackup() {
   const json = await buildBackup();
@@ -2013,7 +2017,7 @@ async function applyBackup(data) {
   if (data.bestStreak > lsGet('bestStreak', 0)) lsSet('bestStreak', data.bestStreak);
   if (data.prefs && data.prefs.firstRun) { const f0 = lsGet('firstRun', 0); if (!f0 || data.prefs.firstRun < f0) lsSet('firstRun', data.prefs.firstRun); }
   if (data.prefs && data.prefs.driveClientId && !lsGet('driveClientId', '')) lsSet('driveClientId', data.prefs.driveClientId);
-  if (data.prefs) { for (const k of ['theme', 'bright', 'warm', 'achSound', 'wake', 'backupFreq', 'zoom', 'tourDone', 'tourOffered', 'driveAuto', 'driveAskDays']) if (data.prefs[k] !== undefined) lsSet(k, data.prefs[k]); S.zoom = lsGet('zoom', 1); applyTheme(); applyBright(); }
+  if (data.prefs) { for (const k of ['theme', 'bright', 'warm', 'achSound', 'dogSound', 'wake', 'backupFreq', 'zoom', 'tourDone', 'tourOffered', 'driveAuto', 'driveAskDays']) if (data.prefs[k] !== undefined) lsSet(k, data.prefs[k]); S.zoom = lsGet('zoom', 1); applyTheme(); applyBright(); }
   saveDaily(); await loadSessions(); gulCheck();
   renderLibrary();
   return { matched, missing, ns };
