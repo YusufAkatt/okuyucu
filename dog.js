@@ -151,7 +151,7 @@
 
   /* ---------- sahne ---------- */
   let card, layer, wrap, dyEl, flipEl, box, bubble, fxLayer, txt, m3 = null, cv = null, dir3 = 0;
-  const W3 = 210;
+  const W3 = () => (window.matchMedia && matchMedia('(min-width:900px) and (pointer:fine)').matches ? 400 : 280);
   let st = { stage: 0, sad: false };
   let x = 80, dir = 1, pose = 'stand', mood = 'happy';
   let busy = false, timer = 0, raf = 0, shown = false, pendGoal = false, hopT = 0;
@@ -160,10 +160,10 @@
   function injectCSS() {
     const c = document.createElement('style');
     c.textContent = `
-#dogCard{position:relative;max-width:520px;height:232px;margin-bottom:16px;border-radius:18px;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,rgba(255,214,150,.22),transparent 60%),var(--card,#1c1c1e)}
+#dogCard{position:relative;max-width:520px;height:256px;margin-bottom:16px;border-radius:18px;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,rgba(255,214,150,.22),transparent 60%),var(--card,#1c1c1e)}
 #dogCard[hidden]{display:none}
 #dogCard .dgr{position:absolute;left:0;right:0;bottom:0;height:46px;background:linear-gradient(to top,rgba(120,100,70,.28),transparent)}
-#dogCard .dtxt{position:absolute;left:16px;top:16px;width:50%;display:flex;flex-direction:column;gap:5px;pointer-events:none}
+#dogCard .dtxt{position:absolute;left:16px;top:16px;width:42%;display:flex;flex-direction:column;gap:5px;pointer-events:none}
 #dogCard .dpk{font-size:11px;letter-spacing:.12em;font-weight:700;color:var(--muted,#8e8e93)}
 #dogCard .dpn{font-size:22px;font-weight:700;line-height:1.15}
 #dogCard .dps{font-size:13px;color:var(--muted,#8e8e93)}
@@ -171,7 +171,7 @@
 #dogCard .dpb i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#8bc98a,#f090a8)}
 #dogLayer{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 #dogLayer[hidden]{display:none}
-@media (min-width:900px) and (pointer:fine){#dogCard{max-width:none;height:290px}#dogCard .dtxt{left:28px;top:26px;width:34%}#dogCard .dpn{font-size:28px}}
+@media (min-width:900px) and (pointer:fine){#dogCard{max-width:none;height:340px}#dogCard .dtxt{left:28px;top:26px;width:34%}#dogCard .dpn{font-size:28px}}
 #dogWrap{position:absolute;left:0;bottom:0;will-change:transform}
 #dogDy{transition:transform .9s cubic-bezier(.45,.05,.3,1)}
 #dogBox{position:relative;pointer-events:auto;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
@@ -234,14 +234,14 @@
       flipEl.append(cv);
       const fail = () => { if (m3) { try { m3.stop(); } catch (e) {} } m3 = null; if (cv) cv.remove(); cv = null; dir3 = 0; box.style.width = ''; if (layer && shown) draw(); };
       m3 = window.okuyucuDog3D.create(cv, () => { if (shown) draw(); }, fail);
-      if (m3) m3.resize(Math.round(W3 * 2), Math.round(W3 * 2 / 1.3)); else { cv.remove(); cv = null; }
+      if (m3) { m3.resize(Math.round(W3() * 2), Math.round(W3() * 2 / 1.3)); m3._w = W3(); } else { cv.remove(); cv = null; }
     }
     box.addEventListener('click', onTap);
-    window.addEventListener('resize', () => { if (shown) { x = clampX(x); place(); } });
+    window.addEventListener('resize', () => { if (shown) { x = W() - size() / 2 - 10; place(); } });
     return true;
   }
   const W = () => layer.clientWidth || card.clientWidth || 340;
-  const size = () => m3 ? W3 : STAGES[st.stage].w;
+  const size = () => m3 ? W3() : STAGES[st.stage].w * 1.5;
   const clampX = v => Math.max(size() / 2 + 6, Math.min(W() - size() / 2 - 6, v));
   function place() {
     wrap.style.transform = 'translate3d(' + Math.round(x - size() / 2) + 'px,0,0)';
@@ -249,11 +249,12 @@
   }
   function draw() {
     box.style.width = size() + 'px';
+    if (m3 && m3._w !== size()) { m3.resize(Math.round(size() * 2), Math.round(size() * 2 / 1.3)); m3._w = size(); }
     if (m3) { dir3 = dir; m3.set({ stage: st.stage, mood, pose, dir }); }
     else flipEl.innerHTML = svg({ stage: st.stage, mood, pose });
     place();
   }
-  function setPose(p, m) { pose = p; if (m) mood = m; else mood = st.sad ? 'sad' : 'happy'; draw(); }
+  function setPose(p, m) { pose = st.sad ? 'lie' : (p === 'yawn' ? 'yawn' : 'sit'); mood = m || (st.sad ? 'sad' : 'happy'); draw(); }
 
   /* ---------- hareket ---------- */
   function moveTo(tx, speed, dyPx) {
@@ -275,29 +276,19 @@
   const wait = ms => new Promise(r => { timer = setTimeout(r, ms); });
   const stageSpeed = () => [1.25, 1.1, 1, .9][st.stage];
 
+  /* köpek sabit oturur; ara sıra küçük hareketler yapar (kafa eğme, esneme, pati, kulak) */
   async function idle() {
     if (!shown || busy) return;
     busy = true;
     try {
-      if (st.sad) {
-        const a = wpick([['lie', 4], ['sit', 1.5], ['walk', 1.2], ['yawn', 1]]);
-        if (a === 'lie') { setPose('lie', 'sad'); await wait(rnd(3500, 6500)); }
-        else if (a === 'sit') { setPose('sit', 'sad'); await wait(rnd(2500, 4500)); }
-        else if (a === 'walk') { await moveTo(x + rnd(-110, 110), 36 * stageSpeed()); setPose('stand', 'sad'); await wait(rnd(800, 1600)); }
-        else { setPose('yawn', 'sad'); await wait(2300); }
-      } else {
-        const a = wpick([['walk', 2], ['run', 2.4], ['jump', 1.6], ['sit', 1.1], ['wag', 1.4], ['yawn', .8], ['book', 1]]);
-        if (a === 'walk') { await moveTo(rnd(30, W() - 30), 62 * stageSpeed()); setPose('stand'); await wait(rnd(500, 1400)); }
-        else if (a === 'run') { await moveTo(rnd(30, W() - 30), 170 * stageSpeed()); setPose('stand'); await wait(rnd(300, 900)); }
-        else if (a === 'jump') { await hop(); await wait(250); await hop(); await wait(500); }
-        else if (a === 'sit') { setPose('sit'); await wait(rnd(2500, 4500)); }
-        else if (a === 'wag') { setPose('stand', 'joy'); await wait(rnd(1800, 3000)); }
-        else if (a === 'yawn') { setPose('yawn'); await wait(2300); }
-        else { setPose('book'); await wait(rnd(5000, 7500)); }
+      await wait(rnd(5000, 10000));
+      if (shown && m3) {
+        const a = wpick(st.sad ? [['flick', 2], ['sigh', 1]] : [['tilt', 2], ['yawn', 1], ['flick', 2]]);
+        m3.act(a); await wait(a === 'yawn' ? 2400 : 1800);
       }
     } catch (e) {}
     busy = false;
-    if (shown) { setPose('stand'); timer = setTimeout(idle, rnd(150, 500)); }
+    if (shown) timer = setTimeout(idle, 100);
   }
   function hop() {
     return new Promise(res => {
@@ -374,7 +365,7 @@
     const seen = lsGet('dogStage', null);
     if (seen === null) lsSet('dogStage', st.stage);
     if (!shown) return;
-    if (changed) { x = clampX(x); mood = st.sad ? 'sad' : 'happy'; if (!busy) setPose(pose === 'lie' && !st.sad ? 'stand' : pose); else draw(); }
+    if (changed) { x = W() - size() / 2 - 10; setPose('sit'); }
     if (st.stage > (lsGet('dogStage', st.stage))) { lsSet('dogStage', st.stage); if (seen !== null) celebrate('grow'); }
     else if (st.stage < lsGet('dogStage', st.stage)) lsSet('dogStage', st.stage);
     if (pendGoal) { pendGoal = false; celebrate('goal'); }
@@ -404,7 +395,7 @@
     const on = visibleNow();
     if (on && !shown) {
       shown = true; card.hidden = false; if (m3) m3.start(); st = readState(); mood = st.sad ? 'sad' : 'happy';
-      x = clampX(W() * rnd(.25, .75)); dir = Math.random() < .5 ? -1 : 1; pose = st.sad ? 'lie' : 'stand'; busy = false;
+      dir = 1; pose = st.sad ? 'lie' : 'sit'; x = W() - size() / 2 - 10; busy = false;
       draw(); const seen = lsGet('dogStage', null);
       if (seen === null) lsSet('dogStage', st.stage);
       timer = setTimeout(() => { refresh(); idle(); }, 600);
