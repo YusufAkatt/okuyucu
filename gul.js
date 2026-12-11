@@ -13,11 +13,19 @@
   function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
   const hex = c => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
   const mix = (a, b, t) => { const x = hex(a), y = hex(b); return 'rgb(' + x.map((v, i) => Math.round(lerp(v, y[i], t))).join(',') + ')'; };
-  const palette = wk => ({
-    l1: mix('#c3e3a3', '#ddd09a', wk), l2: mix('#74b068', '#b9a45c', wk), l3: mix('#2c6b43', '#76622f', wk),
-    s1: mix('#82a863', '#a8985f', wk), s2: mix('#3f6338', '#6d5c35', wk),
-    r1: mix('#ffe3ea', '#dcc6ca', wk), r2: mix('#ff8dab', '#bb929c', wk), r3: mix('#bf1f4b', '#715059', wk)
-  });
+  const isDark = () => !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+  const palette = wk => {
+    const d = isDark();
+    return d ? {
+      l1: mix('#b7e6a0', '#cdbd86', wk), l2: mix('#5fae6e', '#9c8a50', wk), l3: mix('#1f6b45', '#6a5a30', wk),
+      s1: mix('#7fb86c', '#a8985f', wk), s2: mix('#2f7a4a', '#6d5c35', wk),
+      r1: mix('#ffb3c4', '#d9c2c8', wk), r2: mix('#ee3f6b', '#b98e98', wk), r3: mix('#9a1238', '#6e4d57', wk), dark: true
+    } : {
+      l1: mix('#bfe0a2', '#ddd09a', wk), l2: mix('#6aa862', '#b9a45c', wk), l3: mix('#23603b', '#76622f', wk),
+      s1: mix('#7ea25f', '#a8985f', wk), s2: mix('#3a5e34', '#6d5c35', wk),
+      r1: mix('#ff9db4', '#dcc6ca', wk), r2: mix('#e0345f', '#bb929c', wk), r3: mix('#8a0e30', '#715059', wk), dark: false
+    };
+  };
   let CUR = { P: palette(0), U: '' };
   let XT = 0;                                      // taşma: tam büyüme sonrası sınırsız ek büyüme
 
@@ -50,20 +58,26 @@
     return '<defs>' +
       `<radialGradient id="gl${U}" cx=".42" cy=".5" r=".7"><stop offset="0" stop-color="${P.l1}"/><stop offset=".55" stop-color="${P.l2}"/><stop offset="1" stop-color="${P.l3}"/></radialGradient>` +
       `<radialGradient id="rg${U}" cx=".5" cy=".62" r=".72"><stop offset="0" stop-color="${P.r1}"/><stop offset=".55" stop-color="${P.r2}"/><stop offset="1" stop-color="${P.r3}"/></radialGradient>` +
+      `<linearGradient id="pt${U}" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${P.r3}"/><stop offset=".5" stop-color="${P.r2}"/><stop offset="1" stop-color="${P.r1}"/></linearGradient>` +
+      `<linearGradient id="pb${U}" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${P.r3}"/><stop offset="1" stop-color="${P.r2}"/></linearGradient>` +
+      `<linearGradient id="pc${U}" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${P.r3}"/><stop offset=".55" stop-color="${P.r2}"/><stop offset="1" stop-color="${P.r1}"/></linearGradient>` +
       `<linearGradient id="sg${U}" x1="0" x2="1"><stop offset="0" stop-color="${P.s1}"/><stop offset="1" stop-color="${P.s2}"/></linearGradient>` +
       `<linearGradient id="pg${U}" x1="0" x2="1"><stop offset="0" stop-color="#f0a77a"/><stop offset=".5" stop-color="#d27a4c"/><stop offset="1" stop-color="#a24f2d"/></linearGradient>` +
       '</defs>';
   }
   function leaflet(id, len, wid) {
-    const P = CUR.P, U = CUR.U, R = rng(id), j = () => 1 + (R() - .5) * .18;
-    const a = wid * j(), b = wid * j(), c = wid * j(), d = wid * j();
-    const dd = `M0,0C${f(len * .2)},${f(-a * 1.15)} ${f(len * .62)},${f(-b * 1.05)} ${f(len)},0C${f(len * .62)},${f(c * 1.05)} ${f(len * .2)},${f(d * 1.15)} 0,0Z`;
-    const hi = `M${f(len * .08)},0C${f(len * .3)},${f(-a * .55)} ${f(len * .6)},${f(-b * .45)} ${f(len * .82)},0C${f(len * .6)},${f(c * .4)} ${f(len * .3)},${f(d * .5)} ${f(len * .08)},0Z`;
+    const P = CUR.P, U = CUR.U, R = rng(id), j = () => 1 + (R() - .5) * .14;
+    const a = wid * j(), b = wid * j();
+    // sivri uçlu, yumuşak oval yaprak
+    const dd = `M0,0C${f(len * .12)},${f(-a * 1.05)} ${f(len * .58)},${f(-b * 1.2)} ${f(len)},0C${f(len * .58)},${f(b * 1.2)} ${f(len * .12)},${f(a * 1.05)} 0,0Z`;
     let s = `<path d="${dd}" fill="url(#gl${U})"/>` +
-      `<path d="${hi}" fill="${P.l1}" opacity=".4" transform="translate(${f(len * .03)} ${f((R() - .5) * 1.6)})"/>` +
-      `<path d="${dd}" fill="none" stroke="${P.l3}" stroke-opacity=".5" stroke-width=".9" transform="translate(.6 .5)"/>` +
-      `<path d="M0,0Q${f(len * .5)},${f((R() - .5) * 2)} ${f(len * .92)},0" stroke="${P.l1}" stroke-opacity=".75" stroke-width=".7" fill="none"/>`;
-    for (let i = 0; i < 3; i++) s += `<circle cx="${f(len * (.2 + R() * .6))}" cy="${f((R() - .5) * wid * 1.1)}" r="${f2(.5 + R() * .9)}" fill="${P.l3}" opacity=".13"/>`;
+      `<path d="M${f(len * .06)},0C${f(len * .3)},${f(-a * .7)} ${f(len * .62)},${f(-b * .55)} ${f(len * .9)},${f(-.4)}C${f(len * .6)},${f(-b * .1)} ${f(len * .3)},${f(-a * .12)} ${f(len * .06)},0Z" fill="${P.l1}" opacity="${P.dark ? .3 : .42}"/>` +
+      `<path d="${dd}" fill="none" stroke="${P.l3}" stroke-opacity=".55" stroke-width=".7"/>` +
+      `<path d="M0,0Q${f(len * .5)},${f((R() - .5) * 1.4)} ${f(len * .94)},0" stroke="${P.l1}" stroke-opacity=".8" stroke-width=".6" fill="none"/>`;
+    for (let i = 1; i <= 3; i++) {
+      const x0 = len * (.18 + i * .17);
+      s += `<path d="M${f(x0)},0L${f(x0 + len * .14)},${f(-a * .55)}M${f(x0)},0L${f(x0 + len * .14)},${f(b * .55)}" stroke="${P.l1}" stroke-opacity=".38" stroke-width=".45" fill="none"/>`;
+    }
     return s;
   }
   function cleaf(id, x, y, ang, size, sc, sway) {
@@ -89,26 +103,33 @@
   }
   /* o: 0 tomurcuk … 1 tam açık */
   function rose(id, x, y, r, o, wk, tilt, sway) {
+    r *= 1.55;                                  // güller daha iri ve gösterişli
     const P = CUR.P, U = CUR.U, R = rng(id * 53 + 11);
-    let s = '';
-    const sepal = (rot, l) => `<g transform="translate(0 ${f(r * .55)}) rotate(${rot})">${leaflet(id + 90 + rot, l, l * .2)}</g>`;
-    // çanak yaprakları (altta)
-    let body = sepal(125, r * 1.0) + sepal(55, r * 1.0) + sepal(90, r * .9);
+    const sepal = (rot, l) => `<g transform="translate(0 ${f(r * .6)}) rotate(${rot})">${leaflet(id + 90 + rot, l, l * .2)}</g>`;
+    let body = sepal(125, r * 1.0) + sepal(55, r * 1.0) + sepal(90, r * .85);
     const ob = clampN(1 - o / .32, 0, 1);       // tomurcuk görünürlüğü
     const oo = clampN(o / .22, 0, 1);            // açık gül görünürlüğü
     if (ob > 0.01) {
-      const d = `M0,${f(r * .85)}C${f(-r * .85)},${f(r * .5)} ${f(-r * .7)},${f(-r * .9)} 0,${f(-r * 1.35)}C${f(r * .7)},${f(-r * .9)} ${f(r * .85)},${f(r * .5)} 0,${f(r * .85)}Z`;
-      body += `<g opacity="${f2(ob)}"><path d="${d}" fill="url(#rg${U})"/><path d="${d}" fill="none" stroke="${P.r3}" stroke-opacity=".45" stroke-width=".9"/>` +
-        `<path d="M${f(-r * .1)},${f(-r * 1.25)}C${f(r * .55)},${f(-r * .6)} ${f(r * .5)},${f(r * .3)} ${f(-r * .25)},${f(r * .7)}" stroke="${P.r3}" stroke-opacity=".5" fill="none" stroke-width=".8"/>` +
-        `<path d="M${f(-r * .45)},${f(-r * .3)}Q${f(-r * .3)},${f(-r * .9)} ${f(-r * .05)},${f(-r * 1.1)}" stroke="#fff" stroke-opacity=".4" fill="none" stroke-width="1.2"/></g>`;
+      const d = `M0,${f(r * .85)}C${f(-r * .8)},${f(r * .5)} ${f(-r * .62)},${f(-r * .9)} 0,${f(-r * 1.3)}C${f(r * .62)},${f(-r * .9)} ${f(r * .8)},${f(r * .5)} 0,${f(r * .85)}Z`;
+      body += `<g opacity="${f2(ob)}"><path d="${d}" fill="url(#rg${U})"/><path d="${d}" fill="none" stroke="${P.r3}" stroke-opacity=".5" stroke-width=".8"/>` +
+        `<path d="M${f(-r * .05)},${f(-r * 1.2)}C${f(r * .6)},${f(-r * .55)} ${f(r * .5)},${f(r * .35)} ${f(-r * .3)},${f(r * .72)}" stroke="${P.r3}" stroke-opacity=".55" fill="none" stroke-width=".8"/>` +
+        `<path d="M${f(-r * .42)},${f(-r * .25)}Q${f(-r * .3)},${f(-r * .85)} ${f(-r * .05)},${f(-r * 1.08)}" stroke="${P.r1}" stroke-opacity=".7" fill="none" stroke-width="1.1" stroke-linecap="round"/></g>`;
     }
     if (oo > 0.01) {
-      const m = .45 + .55 * o;
-      let g = '';
-      for (let i = 0; i < 5; i++) { const k = i - 2; g += petal(k * r * .46 * m, -r * .05 + Math.abs(k) * r * .1 * o, r * (.5 + .25 * o), r * (.62 + .2 * o), k * (18 + 14 * o), R); }
-      for (let i = 0; i < 4; i++) { const k = i - 1.5; g += petal(k * r * .36 * m, r * .08 - Math.abs(k) * r * .02, r * .5, r * .58, k * 14, R); }
-      g += petal(-r * .28, r * .22, r * .5, r * .55, 14, R) + petal(r * .28, r * .22, r * .5, r * .55, -14, R) + petal(0, r * .32, r * .62, r * .45, 0, R);
-      g += `<path d="M${f(-r * .1)},${f(-r * .05)}C${f(r * .2)},${f(-r * .35)} ${f(r * .32)},${f(r * .05)} ${f(-r * .02)},${f(r * .12)}C${f(-r * .26)},${f(r * .17)} ${f(-r * .18)},${f(-r * .2)} ${f(r * .05)},${f(-r * .15)}" stroke="${P.r3}" stroke-opacity=".6" stroke-width=".9" fill="none"/>`;
+      // üstten görünüş: altın açıyla (137,5°) sarmal dizilmiş taç yaprakları, her yaprak altındakine gölge düşürür
+      const n = 15, GA = 137.508, ks = .8 + .2 * o;
+      let g = `<ellipse cx="0" cy="${f(r * .12)}" rx="${f(r * 1.02 * ks)}" ry="${f(r * .98 * ks)}" fill="#000" opacity="${P.dark ? .3 : .09}"/>`;
+      for (let q = n - 1; q >= 0; q--) {
+        const t = q / (n - 1), ang = q * GA + 20, rad = ang * Math.PI / 180;
+        const dist = r * ks * (.66 * Math.pow(t, .8)), w = r * ks * (.2 + .34 * Math.pow(t, .7)), h = w * (.92 + .1 * Math.sin(q * 2.3));
+        const d = `M${f(-w)},0C${f(-w * 1.12)},${f(-h * 1.1)} ${f(-w * .45)},${f(-h * 1.34)} 0,${f(-h * 1.24)}C${f(w * .45)},${f(-h * 1.34)} ${f(w * 1.12)},${f(-h * 1.1)} ${f(w)},0C${f(w * .85)},${f(h * .62)} ${f(-w * .85)},${f(h * .62)} ${f(-w)},0Z`;
+        const tr = `translate(${f(Math.cos(rad) * dist)} ${f(Math.sin(rad) * dist)}) rotate(${f(ang + 90)})`;
+        g += `<g transform="${tr}"><path d="${d}" transform="translate(0 ${f(-w * .06)}) scale(1.04)" fill="${P.r3}" opacity=".5"/>` +
+          `<path d="${d}" fill="url(#pt${U})"/>` +
+          `<path d="${d}" fill="none" stroke="${P.r3}" stroke-opacity=".55" stroke-width=".6"/>` +
+          `<path d="M${f(-w * .8)},${f(-h * .78)}C${f(-w * .4)},${f(-h * 1.2)} ${f(w * .4)},${f(-h * 1.2)} ${f(w * .8)},${f(-h * .78)}" stroke="${P.r1}" stroke-opacity="${P.dark ? .85 : .75}" stroke-width="${f2(Math.max(.6, r * .045))}" fill="none" stroke-linecap="round"/></g>`;
+      }
+      g += `<circle r="${f(r * .07)}" fill="${P.r3}" opacity=".7"/>`;
       body += `<g opacity="${f2(oo)}">${g}</g>`;
     }
     const inner = `<g transform="rotate(${f(tilt)})">${body}</g>`;
@@ -148,28 +169,36 @@
   }
 
   /* Tam büyümeden sonra her okunan dakika gülü daha çok taşırır: sınırsız.
-     v büyüdükçe sarmaşıklar çoğalır, uzar ve gül açar (çizim sayısı sınırlı, uzunluk/boyut sınırsız büyür). */
+     Sarmaşıklar saksının toprağından başlayıp kesintisiz uzar (kopuk parça yok); v büyüdükçe
+     yeni dallar çıkar, hepsi uzar, yaprak ve gül sıklaşır. Çizilen dal sayısı sınırlı, uzunluk ve gül boyutu sınırsız büyür. */
+  const ROUTES = [  // başlangıç noktası, ilk yön (derece), eğilme yönü
+    { s: [BX - 26, BY + 4], a: 180, c: -1 }, { s: [BX + 28, BY + 4], a: 8, c: 1 },
+    { s: [BX - 8, BY + 2], a: 120, c: -1 }, { s: [BX + 14, BY + 2], a: 60, c: 1 },
+    { s: [BX - 30, BY + 6], a: 168, c: 1 }, { s: [BX + 30, BY + 6], a: 20, c: -1 },
+    { s: [BX, BY + 2], a: 100, c: 1 }, { s: [BX + 6, BY + 2], a: 80, c: -1 }
+  ];
   function overflow(x, wk) {
     if (x <= 0.0005) return '';
-    const v = x * 9, stretch = 1 + .45 * Math.log(1 + v), K = Math.min(12, Math.ceil(v * 1.4));
+    const v = x * 9, stretch = 1 + .5 * Math.log(1 + v), K = Math.min(8, 1 + Math.ceil(v * 1.2));
     let out = '';
     for (let i = 0; i < K; i++) {
-      const R = rng(7000 + i * 17), th = i * 0.35;
-      const fr = smooth(clampN((v - i / 1.4) / .8, 0, 1));
+      const rt = ROUTES[i % ROUTES.length], R = rng(7000 + i * 17);
+      const fr = smooth(clampN((v - i * .7) / 1.4, 0, 1));
       if (fr <= .01) continue;
-      const t0 = .16 + R() * .6, p0 = stemPt(t0, wk);
-      const dir = i % 2 ? 1 : -1;
-      let ang = (dir > 0 ? -25 : -155) + (R() - .5) * 50 + th * 8, px = p0[0], py = p0[1];
-      const pts = [[px, py]];
-      for (let k = 0; k < 5; k++) {
-        const step = (46 + R() * 34) * stretch;
-        ang += dir * (18 + R() * 24);                      // dışa doğru kıvrıl
-        px += Math.cos(ang * Math.PI / 180) * step; py += Math.sin(ang * Math.PI / 180) * step + 10 * k;
+      let px = rt.s[0], py = rt.s[1], ang = rt.a;
+      const pts = [[px, py]], segs = 6 + Math.min(6, Math.floor(v / 2));
+      for (let k = 0; k < segs; k++) {
+        const step = (52 + R() * 26) * stretch;
+        // yavaşça kıvrılır, aşağı doğru yerçekimi ile akar (kaba ama sürekli bir çizgi)
+        ang += rt.c * (14 + R() * 20) * (k % 2 ? -.6 : 1);
+        let dx = Math.cos(ang * Math.PI / 180), dy = Math.sin(ang * Math.PI / 180) + .22;
+        const n = Math.hypot(dx, dy); dx /= n; dy /= n;
+        px += dx * step; py += dy * step;
         pts.push([px, py]);
       }
-      const roses = [{ u: .45 + R() * .15, r: 8 + 2 * Math.log(1 + v), o: 1, t: (R() - .5) * 30 }, { u: .9, r: 7 + 2 * Math.log(1 + v), o: .9, t: (R() - .5) * 30 }]
-        .map(r => ({ u: r.u, r: r.r, t: r.t, o: clampN((v - i / 1.4 - .3) / .5, 0, 1) * r.o })).filter(r => r.o > .05);
-      out += vine(pts, fr, 60 + i * 3, { wk, roses, gap: 36, sc: 1 });
+      const rr = 7 + 2.2 * Math.log(1 + v);
+      const roses = [.3, .55, .78, .96].map((u, q) => ({ u, r: rr * (1 - q * .05), t: (R() - .5) * 30, o: clampN((v - i * .7 - .4 - q * .35) / .6, 0, 1) })).filter(r => r.o > .05);
+      out += vine(pts, fr, 60 + i * 3, { wk, roses, gap: 30, sc: 1.1 });
     }
     return out;
   }
