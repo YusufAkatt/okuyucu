@@ -633,6 +633,7 @@ async function openBook(id) {
   if (!book) return;
   loading('Kitap açılıyor…');
   try {
+    if (syncOn()) await Promise.race([syncNow(false), new Promise(r => setTimeout(r, 3000))]);   // başka cihazdaki son konumu al
     if (T && T.bookId !== id) await finishTimer({ silent: true });
     const f = await DB.get('files', id);
     if (!f) throw new Error('dosya yok');
@@ -850,6 +851,7 @@ function onScroll() {
   trackPages(S.pos);
   lsSet('pos_' + S.cur.id, { pos: S.pos, t: Date.now() });
   clearTimeout(saveT); saveT = setTimeout(savePos, 600);
+  syncPushSoon();
   trackTimerPos();
   // bitirme sorusu
   if (S.atEnd && !S.cur.finished && !S.askedEnd && Date.now() - (S.openedAt || 0) > 1500) {
@@ -897,6 +899,7 @@ async function closeBook() {
   renderLibrary();
   tourNotify('back');
   maybeShowAchievement();
+  syncNow(false);
 }
 
 function gotoPage(i, jump = true) { // i: 0 tabanlı
@@ -1631,6 +1634,11 @@ function showSettings() {
     h('button', { class: 'item', onclick: () => { const v = !driveAutoOn(); lsSet('driveAuto', v); asw.classList.toggle('on', v); } },
       h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Otomatik yedek sor'), h('div', { class: 'l2' }, 'Uygulamayı açtığında, aşağıda seçtiğin sıklıkta.')), asw)),
     dstat);
+  const ssw = h('div', { class: 'switch' + (syncOn() ? ' on' : '') }, h('i'));
+  const sstat = h('p', { class: 'muted', id: 'syncStat' }, lsGet('syncStatus', ''));
+  b.append(h('div', { class: 'list' },
+    h('button', { class: 'item', onclick: async () => { const v = !syncOn(); lsSet('driveSync', v); ssw.classList.toggle('on', v); if (v) { sstat.textContent = 'Bağlanılıyor…'; await syncNow(true); } } },
+      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Okuma konumunu otomatik eşitle'), h('div', { class: 'l2' }, 'Okudukça kaldığın sayfa Drive\'a gider; telefon ve bilgisayarda en son kaldığın yerden devam edersin. Her cihazda bir kez açman yeter.')), ssw)), sstat);
   b.append(h('p', { class: 'muted' }, 'Yedek ve "Wi-Fi\'de misin?" sorusu kaç günde bir sorulsun?'));
   const iseg = h('div', { class: 'seg' });
   const drawI = () => {
@@ -1847,6 +1855,91 @@ async function maybeDriveDaily() {
   if (r.id === 'all') await driveBackupUI(true);
   else if (r.id === 'small') await driveBackupUI(false);
 }
+
+/* ---------- OKUMA KONUMU OTOMATİK EŞİTLEME (Drive) ----------
+   "Okuyucu Yedek" klasöründe küçük bir okuyucu-konum.json dosyası. Kitap başına en yeni okuma kazanır.
+   Okurken sayfa değiştikçe (en sık 25 sn'de bir), uygulama arka plana gidince ve kitap kapanınca yüklenir;
+   uygulama açılınca, öne gelince ve kitap açılırken indirilip uygulanır. */
+const syncOn = () => lsGet('driveSync', !!lsGet('lastDrive', 0));
+const syncKey = b => (b.orig || b.name) + '|' + b.size;
+let syncBusy = null, syncAgain = false, syncPushT = 0, syncLastPush = 0, syncFile = null, syncNeedTap = false;
+function syncStatus(t) { lsSet('syncStatus', t); const el = document.getElementById('syncStat'); if (el) el.textContent = t; }
+function syncLocal() {
+  const out = {};
+  for (const b of S.books) {
+    if (b.deletedAt) continue;
+    let pos = b.pos || 0, lr = b.lastRead || 0;
+    if (S.cur && S.cur.id === b.id && S.posReady) { const p = lsGet('pos_' + b.id, null); pos = S.pos; lr = Math.max(lr, p ? p.t : 0); }
+    out[syncKey(b)] = { pos, progress: b.progress, lastRead: lr, finished: !!b.finished, pages: b.pages };
+  }
+  return out;
+}
+async function syncRun(interactive) {
+  const tok = await driveToken(interactive);
+  const folder = await driveFolder(tok, true);
+  if (!syncFile) { const f = await driveFind(tok, 'okuyucu-konum.json', folder); syncFile = f ? f.id : null; }
+  let remote = {};
+  if (syncFile) {
+    const r = await fetch(DAPI + '/' + syncFile + '?alt=media', { headers: DAUTH(tok) });
+    if (r.status === 404) syncFile = null;
+    else if (!r.ok) throw new Error('konum indirilemedi (' + r.status + ')');
+    else { try { const d = JSON.parse(await r.text()); remote = (d && d.books) || {}; } catch (e) { remote = {}; } }
+  }
+  const mine = syncLocal(), merged = Object.assign({}, remote);
+  let push = !syncFile, pulled = 0;
+  for (const k in mine) {
+    if (mine[k].lastRead && (!remote[k] || mine[k].lastRead > remote[k].lastRead + 1000)) {
+      if (!remote[k] || Math.abs(mine[k].pos - remote[k].pos) > 0.001 || mine[k].finished !== remote[k].finished) { merged[k] = mine[k]; push = true; }
+    }
+  }
+  for (const k in remote) {
+    const b = S.books.find(x => !x.deletedAt && syncKey(x) === k), rm = remote[k];
+    if (!b || !mine[k] || rm.lastRead <= mine[k].lastRead + 1000) continue;
+    if (S.cur && S.cur.id === b.id) {
+      if (Math.abs(rm.pos - S.pos) < 1.5) continue;
+      const pg = Math.floor(rm.pos) + 1;
+      const r = await modal({ title: 'Başka cihazda daha ileri', text: 'Bu kitapta başka cihazda ' + labelOf(Math.floor(rm.pos)) + '. sayfaya kadar okumuşsun. Oraya gidelim mi?', buttons: [{ id: 'go', label: 'Oraya git', primary: true }, { id: 'stay', label: 'Burada kal' }] });
+      if (r.id === 'go' && S.cur && S.cur.id === b.id) { scrollToPos(rm.pos); S.pos = rm.pos; }
+      else { merged[k] = mine[k]; push = true; continue; }
+    }
+    b.pos = rm.pos; b.progress = rm.progress; b.lastRead = rm.lastRead; if (rm.finished) b.finished = true;
+    lsSet('pos_' + b.id, { pos: b.pos, t: rm.lastRead });
+    await DB.put('books', b); pulled++;
+  }
+  if (push) {
+    const res = await driveUpload(tok, { name: 'okuyucu-konum.json', parent: folder, id: syncFile, mime: 'application/json',
+      blob: new Blob([JSON.stringify({ app: 'kitap-okuyucu-konum', updated: Date.now(), books: merged })], { type: 'application/json' }) });
+    syncFile = res.id; syncLastPush = Date.now();
+  }
+  if (pulled && !S.cur && !$('#libView').hidden) renderLibrary();
+  syncNeedTap = false;
+  syncStatus('Son eşitleme: ' + fmtNow(Date.now()) + (pulled ? ' · ' + pulled + ' kitabın konumu güncellendi' : ''));
+  return pulled;
+}
+/* tek seferde bir eşitleme; çalışırken yeni istek gelirse bitince bir kez daha */
+async function syncNow(interactive) {
+  if (!syncOn() || TOUR.active || !S.books.length) return;
+  if (syncBusy) { syncAgain = true; return syncBusy; }
+  syncBusy = (async () => {
+    try { await syncRun(interactive); }
+    catch (e) {
+      const m = e.message || String(e);
+      syncNeedTap = !interactive;
+      syncStatus('Eşitlenemedi: ' + m + (interactive ? '' : ' · ekrana dokununca tekrar denenecek'));
+      console.warn('sync', e);
+    } finally { syncBusy = null; if (syncAgain) { syncAgain = false; setTimeout(() => syncNow(false), 500); } }
+  })();
+  return syncBusy;
+}
+function syncPushSoon() {
+  if (!syncOn() || syncPushT) return;
+  syncPushT = setTimeout(() => { syncPushT = 0; syncNow(false); }, Math.max(2000, 25000 - (Date.now() - syncLastPush)));
+}
+document.addEventListener('visibilitychange', () => { if (syncOn()) { clearTimeout(syncPushT); syncPushT = 0; if (document.hidden) setTimeout(() => syncNow(false), 0); else syncNow(false); } });
+window.addEventListener('pagehide', () => { if (syncOn()) syncNow(false); });
+window.addEventListener('online', () => syncNow(false));
+/* otomatik yenilenemeyen giriş için: ekrana ilk dokunuşta (kullanıcı hareketiyle) tekrar dene */
+document.addEventListener('pointerdown', () => { if (syncNeedTap && !syncBusy) { syncNeedTap = false; syncNow(true); } }, { passive: true });
 
 /* yedeği uygula (dosyadan ya da Drive'dan) */
 async function applyBackup(data) {
@@ -2156,6 +2249,7 @@ async function init() {
   renderLibrary();
   checkAchievements();
   setTimeout(maybeShowAchievement, 900);
+  setTimeout(() => syncNow(false), 1200);
   setTimeout(() => { if (achBusy) return; if (driveAutoOn()) maybeDriveDaily(); else maybeBackupReminder(); }, 1800);
   if (T) { if (T.since) { T.acc += Date.now() - T.since; T.since = null; T.segs.push([T.startPos, T.maxPos]); persistT(); } }
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
