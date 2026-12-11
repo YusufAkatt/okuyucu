@@ -349,3 +349,19 @@ svg[hidden]{display:none}
 @keyframes spark{0%{opacity:0;transform:scale(.2)}30%{opacity:1;transform:scale(1.3)}100%{opacity:0;transform:translateY(-22px) scale(.4)}}
 @media (prefers-reduced-motion:reduce){.sw,.breath,.mote,#plantCard .pbg::after{animation:none}}
 .fxs{transform-box:fill-box;transform-origin:center}
+
+/* ---- BİLGİSAYAR görünümü (geniş ekran + fare). Telefona dokunmaz. ---- */
+@media (min-width:900px) and (pointer:fine){
+  #libScroll{padding-left:max(32px,calc((100vw - 1500px)/2));padding-right:max(32px,calc((100vw - 1500px)/2))}
+  #grid{grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:26px 22px;align-items:start}
+  .card .cover{aspect-ratio:auto;height:auto;object-fit:contain;background:transparent;border-radius:6px;min-height:120px}
+  .card .t{font-size:15px}
+  .card .s{font-size:12.5px}
+  /* gül: kart tüm genişliğe yayılır, gül sol tarafta aynı boyutta kalır */
+  #plantCard{max-width:none;aspect-ratio:auto;height:334px}
+  #plantCard .ptxt{right:auto;left:min(560px,38%);width:min(46%,520px);top:50%;transform:translateY(-50%);gap:8px}
+  .pn{font-size:30px}.ps{font-size:16px}.pk{font-size:12px}
+  .pb{height:7px}
+  #plantOver .pbub{right:auto;left:300px;max-width:340px}
+  #plantTop{width:min(60vw,900px)}
+}
