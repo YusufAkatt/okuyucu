@@ -19,6 +19,7 @@
     r1: mix('#ffe3ea', '#dcc6ca', wk), r2: mix('#ff8dab', '#bb929c', wk), r3: mix('#bf1f4b', '#715059', wk)
   });
   let CUR = { P: palette(0), U: '' };
+  let XT = 0;                                      // taşma: tam büyüme sonrası sınırsız ek büyüme
 
   /* ---------- geometri ---------- */
   const bez = (p0, p1, p2, p3, t) => { const u = 1 - t; return [u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0], u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1]]; };
@@ -146,6 +147,33 @@
     return s;
   }
 
+  /* Tam büyümeden sonra her okunan dakika gülü daha çok taşırır: sınırsız.
+     v büyüdükçe sarmaşıklar çoğalır, uzar ve gül açar (çizim sayısı sınırlı, uzunluk/boyut sınırsız büyür). */
+  function overflow(x, wk) {
+    if (x <= 0.0005) return '';
+    const v = x * 9, stretch = 1 + .45 * Math.log(1 + v), K = Math.min(12, Math.ceil(v * 1.4));
+    let out = '';
+    for (let i = 0; i < K; i++) {
+      const R = rng(7000 + i * 17), th = i * 0.35;
+      const fr = smooth(clampN((v - i / 1.4) / .8, 0, 1));
+      if (fr <= .01) continue;
+      const t0 = .16 + R() * .6, p0 = stemPt(t0, wk);
+      const dir = i % 2 ? 1 : -1;
+      let ang = (dir > 0 ? -25 : -155) + (R() - .5) * 50 + th * 8, px = p0[0], py = p0[1];
+      const pts = [[px, py]];
+      for (let k = 0; k < 5; k++) {
+        const step = (46 + R() * 34) * stretch;
+        ang += dir * (18 + R() * 24);                      // dışa doğru kıvrıl
+        px += Math.cos(ang * Math.PI / 180) * step; py += Math.sin(ang * Math.PI / 180) * step + 10 * k;
+        pts.push([px, py]);
+      }
+      const roses = [{ u: .45 + R() * .15, r: 8 + 2 * Math.log(1 + v), o: 1, t: (R() - .5) * 30 }, { u: .9, r: 7 + 2 * Math.log(1 + v), o: .9, t: (R() - .5) * 30 }]
+        .map(r => ({ u: r.u, r: r.r, t: r.t, o: clampN((v - i / 1.4 - .3) / .5, 0, 1) * r.o })).filter(r => r.o > .05);
+      out += vine(pts, fr, 60 + i * 3, { wk, roses, gap: 36, sc: 1 });
+    }
+    return out;
+  }
+
   /* ---------- ana çizim ---------- */
   function mainSVG(s, wk) {
     ROSES = [];
@@ -164,6 +192,7 @@
       { st: .6, span: .4, pts: [stemPt(.72, wk), [170, 140], [230, 100], [290, 72], [340, 42], [380, 14]], roses: [{ u: .6, r: 8, o: 1, t: 6, at: .85 }] }
     ];
     out += '<g class="breath">';
+    out += overflow(XT, wk);
     for (const v of vs) {
       const fr = smooth(clampN((s - v.st) / v.span, 0, 1));
       const rs = v.roses.filter(r => s > r.at).map(r => ({ u: r.u, r: r.r, o: clampN((s - r.at) / .12, 0, 1) * r.o, t: r.t }));
@@ -291,7 +320,8 @@
     svg.style.top = (el.offsetTop - CARD_Y * sc) + 'px';
     bubble.style.top = (el.offsetTop + el.offsetHeight - 76) + 'px';
   }
-  function draw(s, wk, tw) {
+  function draw(s, wk, tw, x) {
+    XT = x || 0;
     const P = palette(wk);
     CUR = { P, U: '' };
     svg.innerHTML = mainSVG(s, wk);
@@ -302,12 +332,13 @@
     topSvg.innerHTML = ts; hideEl(topSvg, !ts);
     topSvg.classList.toggle('tw', !!tw);
   }
-  function setText(s, wk) {
+  function fmtDk(d) { d = Math.max(0, Math.round(d || 0)); return d >= 60 ? Math.floor(d / 60) + ' sa ' + (d % 60) + ' dk' : d + ' dk'; }
+  function setText(s, wk, x, dk) {
     const pct = Math.round(s * 100);
     txt.textContent = '';
     txt.append(h('div', { class: 'pk' }, 'OKUMA ARKADAŞIN'),
-      h('div', { class: 'pn' }, stageOf(s)),
-      h('div', { class: 'ps' }, wk > .3 ? 'Susadı. Bugün biraz oku, canlansın.' : (s < .05 ? 'Okudukça büyür, dokununca selam verir.' : 'Okudukça büyüyor, her gün su ister.')),
+      h('div', { class: 'pn' }, x > 0.0005 ? 'Taşan gül bahçesi' : stageOf(s)),
+      h('div', { class: 'ps' }, wk > .3 ? 'Susadı. Bugün biraz oku, canlansın.' : (s < .05 ? 'Okudukça büyür, dokununca selam verir.' : x > 0.0005 ? 'Toplam ' + fmtDk(dk) + ' okudun. Okudukça taşıyor, sınırı yok.' : 'Okudukça büyüyor, her gün su ister.')),
       h('div', { class: 'pb' }, h('i', { style: 'width:' + Math.max(2, pct) + '%' })));
     el.classList.toggle('wilted', wk > .3);
   }
@@ -345,10 +376,10 @@
   function ease(t) { return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
   function backOut(t) { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); }
   function tween(from, to) {
-    const id = ++tweenId, t0 = performance.now(), dur = (to.soluk < from.soluk ? 1900 : to.buyume > from.buyume ? 2600 : 2200);
+    const id = ++tweenId, t0 = performance.now(), dur = (to.soluk < from.soluk ? 1900 : to.buyume + to.tasma > from.buyume + from.tasma ? 2600 : 2200);
     const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduce) { draw(to.buyume, to.soluk); drawn = to; return; }
-    const revive = to.soluk < from.soluk - .05, grow = to.buyume > from.buyume + .003;
+    if (reduce) { draw(to.buyume, to.soluk, false, to.tasma); drawn = to; return; }
+    const revive = to.soluk < from.soluk - .05, grow = to.buyume + to.tasma > from.buyume + from.tasma + .003;
     if (revive) setTimeout(() => { say('Beni kurtardın, teşekkürler!', 3200); fx('spark'); }, dur * .55);
     else if (grow) setTimeout(() => { say('Büyüdüm! Okumaya devam.', 3000); fx('spark'); }, dur * .6);
     else if (to.soluk > from.soluk + .05) say('Susadım…', 3000);
@@ -359,7 +390,7 @@
       if (now - last > 30 || u >= 1) {
         last = now;
         const e = ease(u), eb = to.soluk < from.soluk ? backOut(u) : e;
-        draw(lerp(from.buyume, to.buyume, e), clampN(lerp(from.soluk, to.soluk, eb), 0, 1), u < 1);
+        draw(lerp(from.buyume, to.buyume, e), clampN(lerp(from.soluk, to.soluk, eb), 0, 1), u < 1, lerp(from.tasma || 0, to.tasma || 0, e));
       }
       if (u < 1) requestAnimationFrame(step); else drawn = to;
     };
@@ -374,19 +405,19 @@
     if (!visible()) return;
     const st = window.okuyucuGul.getState();
     layout();
-    setText(st.buyume, st.soluk);
-    const key = f2(st.buyume * 1000) + '|' + f2(st.soluk * 100);
+    setText(st.buyume, st.soluk, st.tasma, st.dk);
+    const key = f2(st.buyume * 1000) + '|' + f2(st.soluk * 100) + '|' + f2(st.tasma * 1000);
     if (key === lastKey && svg.firstChild) return;
     lastKey = key;
     let saved = null; try { saved = JSON.parse(localStorage.getItem('gulGorulen')); } catch (e) {}
     const from = drawn || saved;
     try { localStorage.setItem('gulGorulen', JSON.stringify(st)); } catch (e) {}
-    if (from && (Math.abs(from.buyume - st.buyume) > .003 || Math.abs(from.soluk - st.soluk) > .05)) {
-      draw(from.buyume, from.soluk); tween(from, st);
-    } else { ++tweenId; draw(st.buyume, st.soluk); drawn = st; }
+    if (from && (Math.abs(from.buyume - st.buyume) + Math.abs((from.tasma || 0) - st.tasma) > .003 || Math.abs(from.soluk - st.soluk) > .05)) {
+      draw(from.buyume, from.soluk, false, from.tasma); tween(from, st);
+    } else { ++tweenId; draw(st.buyume, st.soluk, false, st.tasma); drawn = st; }
   }
   window.gulRender = render;
   document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(render, 50); });
   if (window.okuyucuGul) window.okuyucuGul.onChange(() => { try { render(); } catch (e) {} });
-  window.gulDraw = (s, wk) => { build(); el.hidden = false; over.hidden = false; layout(); setText(s, wk); draw(s, wk); };   // sadece deneme için
+  window.gulDraw = (s, wk, x, dk) => { build(); el.hidden = false; over.hidden = false; layout(); setText(s, wk, x || 0, dk || 0); draw(s, wk, false, x || 0); };   // sadece deneme için
 })();
