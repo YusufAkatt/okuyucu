@@ -151,7 +151,9 @@
 
   /* ---------- sahne ---------- */
   let card, layer, wrap, dyEl, flipEl, box, bubble, fxLayer, txt, m3 = null, cv = null, dir3 = 0;
-  const W3 = () => (window.matchMedia && matchMedia('(min-width:900px) and (pointer:fine)').matches ? 400 : 280);
+  const DESK = () => !!(window.matchMedia && matchMedia('(min-width:900px) and (pointer:fine)').matches);
+  const W3 = () => (DESK() ? 560 : Math.max(280, Math.min(440, W())));
+  const homeX = () => Math.max(size() / 2, W() - size() / 2 - (DESK() ? 24 : 0));
   let st = { stage: 0, sad: false };
   let x = 80, dir = 1, pose = 'stand', mood = 'happy';
   let busy = false, timer = 0, raf = 0, shown = false, pendGoal = false, hopT = 0;
@@ -160,10 +162,10 @@
   function injectCSS() {
     const c = document.createElement('style');
     c.textContent = `
-#dogCard{position:relative;max-width:520px;height:256px;margin-bottom:16px;border-radius:18px;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,rgba(255,214,150,.22),transparent 60%),var(--card,#1c1c1e)}
+#dogCard{position:relative;max-width:520px;height:400px;margin-bottom:16px;border-radius:18px;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,rgba(255,214,150,.22),transparent 60%),var(--card,#1c1c1e)}
 #dogCard[hidden]{display:none}
 #dogCard .dgr{position:absolute;left:0;right:0;bottom:0;height:46px;background:linear-gradient(to top,rgba(120,100,70,.28),transparent)}
-#dogCard .dtxt{position:absolute;left:16px;top:16px;width:42%;display:flex;flex-direction:column;gap:5px;pointer-events:none}
+#dogCard .dtxt{position:absolute;left:16px;top:16px;width:62%;z-index:1;display:flex;flex-direction:column;gap:5px;pointer-events:none}
 #dogCard .dpk{font-size:11px;letter-spacing:.12em;font-weight:700;color:var(--muted,#8e8e93)}
 #dogCard .dpn{font-size:22px;font-weight:700;line-height:1.15}
 #dogCard .dps{font-size:13px;color:var(--muted,#8e8e93)}
@@ -171,7 +173,7 @@
 #dogCard .dpb i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#8bc98a,#f090a8)}
 #dogLayer{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 #dogLayer[hidden]{display:none}
-@media (min-width:900px) and (pointer:fine){#dogCard{max-width:none;height:340px}#dogCard .dtxt{left:28px;top:26px;width:34%}#dogCard .dpn{font-size:28px}}
+@media (min-width:900px) and (pointer:fine){#dogCard{max-width:none;height:470px}#dogCard .dtxt{left:28px;top:26px;width:34%}#dogCard .dpn{font-size:28px}}
 #dogWrap{position:absolute;left:0;bottom:0;will-change:transform}
 #dogDy{transition:transform .9s cubic-bezier(.45,.05,.3,1)}
 #dogBox{position:relative;pointer-events:auto;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
@@ -237,7 +239,7 @@
       if (m3) { m3.resize(Math.round(W3() * 2), Math.round(W3() * 2 / 1.3)); m3._w = W3(); } else { cv.remove(); cv = null; }
     }
     box.addEventListener('click', onTap);
-    window.addEventListener('resize', () => { if (shown) { x = W() - size() / 2 - 10; place(); } });
+    window.addEventListener('resize', () => { if (shown) { x = homeX(); place(); } });
     return true;
   }
   const W = () => layer.clientWidth || card.clientWidth || 340;
@@ -365,7 +367,7 @@
     const seen = lsGet('dogStage', null);
     if (seen === null) lsSet('dogStage', st.stage);
     if (!shown) return;
-    if (changed) { x = W() - size() / 2 - 10; setPose('sit'); }
+    if (changed) { x = homeX(); setPose('sit'); }
     if (st.stage > (lsGet('dogStage', st.stage))) { lsSet('dogStage', st.stage); if (seen !== null) celebrate('grow'); }
     else if (st.stage < lsGet('dogStage', st.stage)) lsSet('dogStage', st.stage);
     if (pendGoal) { pendGoal = false; celebrate('goal'); }
@@ -395,7 +397,7 @@
     const on = visibleNow();
     if (on && !shown) {
       shown = true; card.hidden = false; if (m3) m3.start(); st = readState(); mood = st.sad ? 'sad' : 'happy';
-      dir = 1; pose = st.sad ? 'lie' : 'sit'; x = W() - size() / 2 - 10; busy = false;
+      dir = 1; pose = st.sad ? 'lie' : 'sit'; x = homeX(); busy = false;
       draw(); const seen = lsGet('dogStage', null);
       if (seen === null) lsSet('dogStage', st.stage);
       timer = setTimeout(() => { refresh(); idle(); }, 600);

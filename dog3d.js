@@ -22,7 +22,7 @@
     renderer.outputColorSpace = T.SRGBColorSpace;
     const scene = new T.Scene();
     const cam = new T.PerspectiveCamera(28, 1.3, 0.1, 80);
-    cam.position.set(0, 1.8, 7.0); cam.lookAt(0, 1.18, 0);
+    cam.position.set(0, 1.6, 6.0); cam.lookAt(0, 1.12, 0);
     /* sıcak yan ışık (koyu temada tüyler parlar) */
     scene.add(new T.HemisphereLight(0xfff1dc, 0x7a6650, 1.7));
     const sun = new T.DirectionalLight(0xffe2b8, 2.8); sun.position.set(3.2, 4.5, 3.5); scene.add(sun);
