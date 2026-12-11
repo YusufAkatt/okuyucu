@@ -1594,10 +1594,7 @@ function showSettings() {
   const sw = h('div', { class: 'switch' + (lsGet('wake', true) ? ' on' : '') }, h('i'));
   const wrow = h('button', { class: 'item', onclick: () => { const v = !lsGet('wake', true); lsSet('wake', v); sw.classList.toggle('on', v); if (!v) releaseWake(); } },
     h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Ekran açık kalsın')), sw);
-  const dsw = h('div', { class: 'switch' + (lsGet('dogSound', true) ? ' on' : '') }, h('i'));
-  const drow = h('button', { class: 'item', onclick: () => { const v = !lsGet('dogSound', true); lsSet('dogSound', v); dsw.classList.toggle('on', v); if (v && window.okuyucuDog) window.okuyucuDog.bark(1, 1); } },
-    h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Köpek sesi'), h('div', { class: 'l2' }, 'Köpeğe dokununca havlar. Köpek modeli: quander, Sketchfab, CC BY 4.0.')), dsw);
-  b.append(h('div', { class: 'list' }, wrow, drow));
+  b.append(h('div', { class: 'list' }, wrow));
   if (deskMQ.matches) {
     b.append(h('h4', { class: 'sec' }, 'Okuma genişliği (bilgisayar)'));
     const cs = h('div', { class: 'seg' });
