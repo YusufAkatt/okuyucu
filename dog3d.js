@@ -12,7 +12,7 @@
   /* büyüme aşamaları: yavru, genç, yetişkin, dev */
   const STAGE = [{ s: 0.66, head: 1.38, leg: 0.8, body: 1.08 }, { s: 0.8, head: 1.2, leg: 0.9, body: 1.04 }, { s: 0.94, head: 1.06, leg: 1, body: 1 }, { s: 1.1, head: 1, leg: 1.04, body: 1 }];
   /* Kangal boyası */
-  const PAL = { sandDark: [0.84, 0.64, 0.37], cream: [0.95, 0.83, 0.60], mask: [0.16, 0.11, 0.08] };
+  const PAL = { sandDark: [0.87, 0.70, 0.45], cream: [0.95, 0.83, 0.60], mask: [0.16, 0.11, 0.08] };
 
   function create(canvas, onReady, onFail) {
     let renderer;
@@ -22,23 +22,33 @@
     renderer.outputColorSpace = T.SRGBColorSpace;
     const scene = new T.Scene();
     const cam = new T.PerspectiveCamera(28, 1.3, 0.1, 80);
-    cam.position.set(0, 2.5, 6.6); cam.lookAt(0, 1.15, 0);
+    cam.position.set(0, 1.6, 6.0); cam.lookAt(0, 1.12, 0);
     /* sıcak yan ışık (koyu temada tüyler parlar) */
     scene.add(new T.HemisphereLight(0xfff1dc, 0x7a6650, 1.7));
     const sun = new T.DirectionalLight(0xffe2b8, 2.8); sun.position.set(3.2, 4.5, 3.5); scene.add(sun);
     const rim = new T.DirectionalLight(0xbcd2ff, 0.7); rim.position.set(-3, 2, -3); scene.add(rim);
+    const fill = new T.DirectionalLight(0xfff0dd, 0.9); fill.position.set(0, 1.5, 6); scene.add(fill);
     const root = new T.Group(); scene.add(root);
     const yaw = new T.Group(); root.add(yaw);
-    const shadow = new T.Mesh(new T.CircleGeometry(1.5, 32), new T.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 }));
-    shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.01; shadow.scale.set(1, 0.5, 1); root.add(shadow);
+    /* köpeğin kendi minderi */
+    const BED = 0.16;
+    const bed = new T.Group(); root.add(bed);
+    const cushion = new T.Mesh(new T.CylinderGeometry(1.5, 1.56, BED, 48), new T.MeshStandardMaterial({ color: 0x4e3f36, roughness: 1 }));
+    cushion.position.y = BED / 2; bed.add(cushion);
+    const rimM = new T.Mesh(new T.TorusGeometry(1.45, 0.2, 16, 64), new T.MeshStandardMaterial({ color: 0x6b5647, roughness: 1 }));
+    rimM.rotation.x = Math.PI / 2; rimM.position.y = BED + 0.06; bed.add(rimM);
+    const dip = new T.Mesh(new T.CylinderGeometry(1.3, 1.3, 0.01, 48), new T.MeshStandardMaterial({ color: 0x5c4a3e, roughness: 1 }));
+    dip.position.y = BED + 0.005; bed.add(dip);
+    const shadow = new T.Mesh(new T.CircleGeometry(1.7, 40), new T.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3 }));
+    shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.005; shadow.scale.set(1.15, 0.55, 1); shadow.position.z = 0.1; root.add(shadow);
 
     const api = { renderer, ready: false };
     let model = null, mixer = null, clips = {}, acts = {}, curClip = '', B = null;
     let cur = { stage: 0, mood: 'happy', pose: 'stand', dir: 1 };
     const J = { jaw: 0, earA: 0, browA: 0, lidShut: 0, tailMode: 0, headPitch: 0, lookDown: 0 };
     let tgt = Object.assign({}, J);
-    let run = false, raf = 0, last = 0, tNow = 0, phase = 0, rotY = Math.PI / 2 - 0.55, lastDraw = 0, footBones = [], baseScale = 1, baseY = 0;
-    const tmp = new T.Vector3(), qa = new T.Quaternion(), ea = new T.Euler(), baseP = new Map();
+    let ov = null, run = false, raf = 0, last = 0, tNow = 0, phase = 0, rotY = 0.1, lastDraw = 0, footBones = [], baseScale = 1, baseY = 0;
+    const tmp = new T.Vector3(), qa = new T.Quaternion(), ea = new T.Euler(), baseP = new Map(), baseQ = new Map();
 
     function findBones(skel) {
       const g = re => skel.bones.filter(b => re.test(b.name));
@@ -75,7 +85,7 @@
           if (faceSet.has(j)) f += w; else if (earSet.has(j)) e += w; else if (j === headI) h += w;
         }
         let m = Math.max(f, e);
-        if (h > 0.05) { v.fromBufferAttribute(pos, i).applyMatrix4(inv); const front = clampN((v.z - 7) / 6, 0, 1); m = Math.max(m, h * front); }
+        if (h > 0.05) { v.fromBufferAttribute(pos, i).applyMatrix4(inv); const front = clampN((v.z - 12) / 4, 0, 1), low = clampN((2.5 - v.y) / 3.5, 0, 1), snout = clampN((v.z - 18) / 3, 0, 1); m = Math.max(m, h * Math.max(front * low, snout)); }
         mask[i] = clampN(m, 0, 1);
       }
       geo.setAttribute('kmask', new T.BufferAttribute(mask, 1));
@@ -113,19 +123,26 @@
       const bb = new T.Box3().setFromObject(model); const hgt = bb.max.y - bb.min.y;
       baseScale = 2.3 / hgt; model.scale.setScalar(baseScale); baseY = -bb.min.y * baseScale; model.position.y = baseY;
       model.updateMatrixWorld(true);
-      skin.skeleton.bones.forEach(b => { baseP.set(b, b.position.clone()); });
+      skin.skeleton.bones.forEach(b => { baseP.set(b, b.position.clone()); baseQ.set(b, b.quaternion.clone()); });
       ['sitting', 'rollover', 'shake', 'play_dead'].forEach(n => { if (clips[n]) acts[n] = mixer.clipAction(clips[n]); });
       curClip = 'standing'; applyStage(); tgt = targets();
       api.ready = true; onReady && onReady();
     }
     new T.GLTFLoader().load(window.DOG_GLB || 'dog.glb', gl => { try { setup(gl); } catch (e) { onFail && onFail(); } }, undefined, () => onFail && onFail());
 
+    /* küçük hareketler: tilt (kafa eğme), yawn (esneme), flick (kulak), sigh (iç çekme) */
+    function act(name) {
+      if (!api.ready) return;
+      const dur = { tilt: 1.8, yawn: 2.4, flick: 0.9, sigh: 2.0 }[name] || 1.5;
+      ov = { name, t: 0, dur };
+    }
     function playClip(name) {
       if (name === curClip || !acts[name]) return;
-      const a = acts[name], p = acts[curClip];
-      a.reset(); a.enabled = true; a.setEffectiveWeight(1); a.setLoop(T.LoopRepeat, Infinity);
-      if (name === 'rollover') { a.time = 4.0; a.timeScale = 0.1; } else a.timeScale = name === 'standing' ? 0.6 : 1;
-      a.play(); if (p) p.crossFadeTo(a, 0.5, false);
+      /* sabit duruş: diğer klipleri durdur, seçili karede dondur (geçiş yok, kafa dönmez) */
+      for (const k in acts) if (k !== name) acts[k].stop();
+      const a = acts[name];
+      a.reset(); a.enabled = true; a.setEffectiveWeight(1); a.setEffectiveTimeScale(1); a.setLoop(T.LoopRepeat, Infinity);
+      a.time = name === 'rollover' ? 4.0 : 0.0; a.play(); a.paused = true;
       curClip = name;
     }
     function applyStage() {
@@ -138,8 +155,8 @@
     }
     function targets() {
       const p = cur.pose, m = cur.mood, sad = m === 'sad', joy = m === 'joy';
-      const t = { jaw: 0.12, earA: 0, browA: 0, lidShut: 0, tailMode: 0, headPitch: 0, lookDown: 0 };
-      if (joy) { t.jaw = 0.5; t.earA = -0.3; t.browA = 1; t.tailMode = 1; }
+      const t = { jaw: 0, earA: 0, browA: 0, lidShut: 0, tailMode: 0, headPitch: 0, lookDown: 0 };
+      if (joy) { t.jaw = 0.25; t.earA = -0.3; t.browA = 1; t.tailMode = 1; }
       else if (sad) { t.jaw = 0; t.earA = 1; t.browA = -1; t.tailMode = 2; }
       if (p === 'yawn') { t.jaw = 1; t.lidShut = 1; }
       if (p === 'sniff') { t.headPitch = 0.65; t.jaw = 0; }
@@ -151,8 +168,7 @@
     function clipFor() {
       const p = cur.pose;
       if (p === 'lie') return 'rollover';
-      if (p === 'sit' || p === 'book' || p === 'yawn') return 'sitting';
-      return 'standing';
+      return 'sitting';
     }
     function rot(b, x, y, z) { if (!b) return; ea.set(x, y, z, 'XYZ'); qa.setFromEuler(ea); b.quaternion.multiply(qa); }
 
@@ -183,7 +199,22 @@
         const dy = J.browA < 0 ? (-J.browA) * (inner * 1.8 - 0.9) : J.browA * 1.1;
         b.position.y = bp.y + dy;
       }));
-      const shut = Math.max(J.lidShut, (tNow % 4.3) > 4.2 ? 1 : 0);
+      /* nefes ve küçük hareketler */
+      if (B.spine) { const br = 1 + Math.sin(tNow * 1.9) * 0.012; const s0 = STAGE[cur.stage].body; B.spine.scale.set(s0 * br, s0 * br, s0 * br); }
+      let tiltZ = 0, yawnK = 0, flick = 0, sighK = 0;
+      if (ov) {
+        ov.t += dt; const u = clampN(ov.t / ov.dur, 0, 1), bell = Math.sin(u * Math.PI);
+        if (ov.name === 'tilt') tiltZ = bell * 0.32;
+        else if (ov.name === 'yawn') yawnK = Math.min(1, bell * 1.6);
+        else if (ov.name === 'flick') flick = Math.sin(u * Math.PI * 4) * (1 - u);
+        else if (ov.name === 'sigh') sighK = bell;
+        if (u >= 1) ov = null;
+      }
+      if (tiltZ && B.head) rot(B.head, 0, 0, tiltZ);
+      if (yawnK && B.jaw) rot(B.jaw, yawnK * 0.7, 0, 0);
+      if (sighK) B.neck.forEach(b => rot(b, sighK * 0.2, 0, 0));
+      if (flick) { rot(B.earR, 0, 0, flick * 0.45); }
+      const shut = Math.max(J.lidShut, yawnK, (tNow % 4.3) > 4.2 ? 1 : 0);
       [B.lidR, B.lidL].forEach(b => { if (b) rot(b, shut * 1.0, 0, 0); });
     }
 
@@ -200,26 +231,29 @@
       playClip(clipFor());
       const moving = cur.pose === 'walk' || cur.pose === 'run' || cur.pose === 'jump';
       if (curClip === 'standing') acts.standing.timeScale = moving ? 0 : 0.6;
+      /* ekstra dönüşler her karede birikmesin: önce klibin verdiği duruşa dön
+         (durdurulmuş klip kemikleri yeniden yazmaz) */
+      baseQ.forEach((q, b) => b.quaternion.copy(q));
       mixer.update(dt);
+      baseQ.forEach((q, b) => q.copy(b.quaternion));
       procedural(dt);
-      const face = cur.dir > 0 ? Math.PI / 2 - 0.55 : -(Math.PI / 2 - 0.55);
-      rotY = angLerp(rotY, cur.front ? 0.12 : face, 1 - Math.pow(0.0005, dt));
+      rotY = angLerp(rotY, 0.1 + Math.sin(tNow * 0.5) * 0.03, 1 - Math.pow(0.0005, dt));
       yaw.rotation.y = rotY;
       /* ayaklar yere bassın */
       model.position.y = baseY; model.updateMatrixWorld(true);
       let minY = 1e9; footBones.forEach(b => { b.getWorldPosition(tmp); minY = Math.min(minY, tmp.y); });
-      if (isFinite(minY)) model.position.y = baseY - (minY - 0.03) / root.scale.x;
+      if (isFinite(minY)) model.position.y = baseY - (minY - 0.17 * root.scale.x) / root.scale.x;
       model.position.y += (cur.pose === 'run' ? Math.abs(Math.sin(phase)) * 0.09 : cur.pose === 'walk' ? Math.abs(Math.sin(phase)) * 0.03 : 0);
       renderer.render(scene, cam);
     }
     function resize(w, h) { renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
     Object.assign(api, {
-      resize,
+      resize, act,
       set(o) { Object.assign(cur, o); if (o.stage !== undefined) applyStage(); tgt = targets(); },
       start() { if (run) return; run = true; last = 0; raf = requestAnimationFrame(frame); },
       stop() { run = false; cancelAnimationFrame(raf); },
       still(dt) { draw(dt || 0.03); },
-      snap() { Object.keys(tgt).forEach(k => J[k] = tgt[k]); rotY = cur.dir > 0 ? Math.PI / 2 - 0.55 : -(Math.PI / 2 - 0.55); },
+      snap() { Object.keys(tgt).forEach(k => J[k] = tgt[k]); rotY = 0.1; },
       _cam: cam
     });
     return api;
