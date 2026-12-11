@@ -314,7 +314,7 @@
   function layout() {
     if (!el || el.hidden) return;
     const body = document.getElementById('libBody');
-    const w = el.offsetWidth + 32, sc = w / VW;
+    const w = Math.min(el.offsetWidth, 520) + 32, sc = w / VW;   // geniş ekranda kart uzar, gül büyümez
     svg.style.width = w + 'px'; svg.style.height = (VH * sc) + 'px';
     svg.style.left = (el.offsetLeft - 16) + 'px';
     svg.style.top = (el.offsetTop - CARD_Y * sc) + 'px';

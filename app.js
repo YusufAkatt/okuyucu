@@ -391,7 +391,7 @@ function renderLibrary() {
   $('#empty').hidden = all.length > 0;
   if (all.length && !list.length) grid.append(h('p', { class: 'muted', style: 'grid-column:1/-1;text-align:center;padding:30px 0' }, 'Eşleşen kitap yok.'));
   for (const b of list) {
-    const card = h('div', { class: 'card', role: 'button', tabindex: '0', style: q ? 'animation:none' : 'animation-delay:' + Math.min(list.indexOf(b), 8) * 45 + 'ms', onclick: () => { if (card._lp) { card._lp = false; return; } openBook(b.id); } });
+    const card = h('div', { class: 'card', 'data-id': b.id, role: 'button', tabindex: '0', style: q ? 'animation:none' : 'animation-delay:' + Math.min(list.indexOf(b), 8) * 45 + 'ms', onclick: () => { if (card._lp) { card._lp = false; return; } openBook(b.id); } });
     attachLongPress(card, () => bookMenu(b));
     card.append(h('img', { class: 'cover', src: b.cover || '', alt: '' }));
     if (b.finished) card.append(h('span', { class: 'badge' }, '✓ Bitti'));
@@ -408,6 +408,7 @@ function renderLibrary() {
     ));
     grid.append(card);
   }
+  upgradeCovers();
 }
 
 /* kitap kartına basılı tutma (yarım saniye): menüyü açar, tıklamayı yutar */
@@ -466,17 +467,37 @@ async function bookMenu(b) {
   }
 }
 
+/* bilgisayarda eski düşük çözünürlüklü kapakları arka planda yükselt */
+let coverUp = false;
+async function upgradeCovers() {
+  if (coverUp || !deskMQ.matches) return;
+  coverUp = true;
+  try {
+    for (const b of S.books.slice()) {
+      if (b.cvq >= 2 || b.deletedAt) continue;
+      try {
+        const f = await DB.get('files', b.id);
+        if (!f) continue;
+        const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await f.blob.arrayBuffer()) }).promise;
+        const c = await makeCover(pdf, 600); pdf.destroy();
+        b.cover = c; b.cvq = 2; await DB.put('books', b);
+        const im = document.querySelector('.card[data-id="' + b.id + '"] .cover'); if (im) im.src = c;
+      } catch (e) { b.cvq = 2; }
+    }
+  } finally { coverUp = false; }
+}
+
 /* PDF ekleme */
-async function makeCover(pdf) {
+async function makeCover(pdf, w) {
   const page = await pdf.getPage(1);
   const v1 = page.getViewport({ scale: 1 });
-  const vp = page.getViewport({ scale: 300 / v1.width });
+  const vp = page.getViewport({ scale: (w || 600) / v1.width });
   const cv = document.createElement('canvas');
   cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height);
   const ctx = cv.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
   await page.render({ canvasContext: ctx, viewport: vp }).promise;
-  const url = cv.toDataURL('image/jpeg', 0.72);
+  const url = cv.toDataURL('image/jpeg', 0.86);
   cv.width = 0;
   return url;
 }
@@ -497,7 +518,7 @@ async function addFiles(files) {
       const cover = await makeCover(pdf);
       const book = {
         id: uid(), name, size: f.size, pages: pdf.numPages, addedAt: Date.now(), lastRead: 0,
-        pos: 0, progress: 0, seconds: 0, finished: false, deletedAt: null, cover, wc: null,
+        pos: 0, progress: 0, seconds: 0, finished: false, deletedAt: null, cover, cvq: 2, wc: null,
       };
       await DB.put('files', { id: book.id, blob: new Blob([data], { type: 'application/pdf' }) });
       await DB.put('books', book);
@@ -718,9 +739,13 @@ function applyScrollMode() {
   el.style.overflowX = free ? 'auto' : 'hidden';
   el.style.touchAction = free ? 'pan-x pan-y' : 'pan-y';
 }
+/* BİLGİSAYAR görünümü: geniş ekranda fare ile kullanılıyorsa okuma sütunu daraltılır (telefon etkilenmez) */
+const deskMQ = window.matchMedia('(min-width:900px) and (pointer:fine)');
+const COLW = [['Dar', 600], ['Orta', 760], ['Geniş', 960], ['Tam ekran', 0]];
+function colCap() { if (!deskMQ.matches) return Infinity; const w = lsGet('colW', 760); return w > 0 ? w : Infinity; }
 function layout() {
   const cw = sc().clientWidth;
-  const base = (cw - 16) * S.zoom;
+  const base = Math.min(cw - 16, colCap()) * S.zoom;
   S.tops.length = S.hs.length = S.ws.length = 0;
   // zoom yokken yatay kayma kapalı (sadece dikey), zoomluyken serbest ama eksen kilidiyle
   applyScrollMode();
@@ -1121,6 +1146,7 @@ async function pageBBox(i) {
 /* çift dokunma: metne sığdır / geri dön */
 async function fitToggle(cx, cy) {
   const el = sc();
+  if (deskMQ.matches) return;   // bilgisayarda okuma sütunu zaten ayarlı genişlikte
   if (S.fit) { const z = S.fit.prev; zoomTo(z, cx, cy); tourNotify('fit'); return; }
   if (S.zoom > 1.06) { zoomTo(1, cx, cy); tourNotify('fit'); return; }
   const i = clamp(Math.floor(getPos(el.scrollTop + cy)), 0, S.n - 1);
@@ -1568,6 +1594,16 @@ function showSettings() {
   const wrow = h('button', { class: 'item', onclick: () => { const v = !lsGet('wake', true); lsSet('wake', v); sw.classList.toggle('on', v); if (!v) releaseWake(); } },
     h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Ekran açık kalsın')), sw);
   b.append(h('div', { class: 'list' }, wrow));
+  if (deskMQ.matches) {
+    b.append(h('h4', { class: 'sec' }, 'Okuma genişliği (bilgisayar)'));
+    const cs = h('div', { class: 'seg' });
+    const drawC = () => {
+      cs.textContent = '';
+      COLW.forEach(([lb, w]) => cs.append(h('button', { class: lsGet('colW', 760) === w ? 'sel' : '', onclick: () => { lsSet('colW', w); drawC(); relayout(); } }, lb)));
+    };
+    drawC(); b.append(cs);
+    b.append(h('p', { class: 'muted' }, 'Yazılar çok büyük geliyorsa Dar seç. Göz sağa sola daha az gider.'));
+  }
 
   b.append(h('h4', { class: 'sec' }, 'Seri ve hedef'));
   const gstat = h('div', { class: 'l2' });
