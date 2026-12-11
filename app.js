@@ -1230,6 +1230,92 @@ function wordsBetween(wc, a, b) {
   return w;
 }
 
+/* ---------- KELİME SEÇİCİ (kronometre başlangıç / bitiş kelimesi) ---------- */
+/* Sayfayı gösterir, dokunulan kelimenin yerini döndürür: sayfa + (kelime sırası)/(sayfadaki kelime sayısı).
+   Başlangıç için kelimenin başı, bitiş için sonu. Atla: null (eski, ekrana göre tahmin). */
+const KW_MODES = [['both', 'Başla + bitir'], ['end', 'Yalnızca bitir'], ['off', 'Kapalı']];
+const kwMode = () => lsGet('kwMode', 'both');
+function pickWord(title, kind) {
+  return new Promise(async resolve => {
+    const mode = kwMode();
+    if (!S.cur || !S.pdf || TOUR.active || mode === 'off' || (mode === 'end' && kind === 'start')) return resolve(null);
+    let pageI = clamp(visiblePage(), 0, S.n - 1), chosen = null, done = false, tok = 0;
+    const el = h('div', { class: 'sheet pv' });
+    const back = h('button', { class: 'navback', 'aria-label': 'Atla' }); const bi = h('span'); setIcon(bi, 'back'); back.append(bi, 'Atla');
+    const ttl = h('span', { class: 'navtitle' }, title);
+    const nav = h('header', { class: 'nav solid' }, back, ttl, h('span', { style: 'width:70px' }));
+    const scroll = h('div', { class: 'body pvbody' });
+    const pg = h('div', { class: 'pvpage' }), cv = document.createElement('canvas');
+    const hlL = h('div', { class: 'hlLayer' }), tl = h('div', { class: 'textLayer' });
+    pg.append(cv, hlL, tl); scroll.append(pg);
+    const info = h('div', { class: 'hlhint', style: 'bottom:calc(var(--sab) + 84px)' }, '');
+    const bPrev = h('button', { class: 'btn' }, '‹'), bNext = h('button', { class: 'btn' }, '›'), bOk = h('button', { class: 'btn primary' }, 'Tamam');
+    bOk.disabled = true;
+    const bar = h('div', { class: 'hlbar glass' }, bPrev, bOk, bNext);
+    el.append(scroll, nav, info, bar); document.body.append(el);
+    const finish = v => { if (done) return; done = true; el.classList.add('out'); setTimeout(() => el.remove(), 280); resolve(v); };
+    back.addEventListener('click', () => finish(null));
+    let spans = [], before = [], total = 0;
+    async function show(i) {
+      const my = ++tok; pageI = i; chosen = null; bOk.disabled = true; hlL.textContent = ''; tl.textContent = '';
+      ttl.textContent = title + ' · s. ' + labelOf(i);
+      info.textContent = 'Yükleniyor…';
+      try {
+        const page = await S.pdf.getPage(i + 1);
+        const cw = scroll.clientWidth - 32;
+        const w0 = page.getViewport({ scale: 1 }).width, scale = Math.max(cw, 200) / w0;
+        const vp = page.getViewport({ scale }), dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const vpr = page.getViewport({ scale: scale * dpr });
+        pg.style.width = vp.width + 'px'; pg.style.height = vp.height + 'px';
+        cv.width = Math.floor(vpr.width); cv.height = Math.floor(vpr.height);
+        await page.render({ canvasContext: cv.getContext('2d'), viewport: vpr }).promise;
+        if (my !== tok) return;
+        const tc = await page.getTextContent();
+        tl.style.setProperty('--scale-factor', String(vp.scale));
+        await pdfjsLib.renderTextLayer({ textContentSource: tc, container: tl, viewport: vp, textDivs: [] }).promise;
+        if (my !== tok) return;
+        spans = [...tl.querySelectorAll('span')].filter(x => !x.children.length && x.textContent.trim());
+        before = []; total = 0;
+        for (const sp of spans) { before.push(total); total += (sp.textContent.match(/\S+/g) || []).length; }
+        if (!total) { info.textContent = 'Bu sayfada metin yok (taranmış sayfa). Önceki/sonraki sayfayı dene ya da Atla.'; return; }
+        info.textContent = kind === 'start' ? 'Okumaya başladığın İLK kelimeye dokun' : 'Okuduğun SON kelimeye dokun';
+      } catch (e) { console.error(e); info.textContent = 'Sayfa çizilemedi. Atla\'ya bas.'; }
+    }
+    tl.addEventListener('click', ev => {
+      const sp = ev.target.closest && ev.target.closest('span'); const k = spans.indexOf(sp);
+      if (k < 0) return;
+      const txt = sp.textContent, r = sp.getBoundingClientRect();
+      const off = clamp(Math.floor((ev.clientX - r.left) / Math.max(r.width, 1) * txt.length), 0, txt.length - 1);
+      const re = /\S+/g; let m, j = 0, best = null, bd = 1e9;
+      while ((m = re.exec(txt))) {
+        const d = off < m.index ? m.index - off : off >= m.index + m[0].length ? off - (m.index + m[0].length) + 1 : 0;
+        if (d < bd) { bd = d; best = { j, s: m.index, e: m.index + m[0].length }; }
+        j++;
+      }
+      if (!best) return;
+      const idx = before[k] + best.j;
+      chosen = { page: pageI, idx, n: total };
+      bOk.disabled = false;
+      hlL.textContent = '';
+      try {
+        const rg = document.createRange(), node = sp.firstChild;
+        rg.setStart(node, best.s); rg.setEnd(node, best.e);
+        const wr = rg.getBoundingClientRect(), pr = pg.getBoundingClientRect();
+        hlL.append(h('i', { style: `left:${(wr.left - pr.left) / pr.width * 100}%;top:${(wr.top - pr.top) / pr.height * 100}%;width:${wr.width / pr.width * 100}%;height:${wr.height / pr.height * 100}%` }));
+      } catch (e) {}
+      info.textContent = '“' + txt.slice(best.s, best.e) + '” seçildi. Doğruysa Tamam\'a bas';
+    });
+    bPrev.addEventListener('click', () => { if (pageI > 0) show(pageI - 1); });
+    bNext.addEventListener('click', () => { if (pageI < S.n - 1) show(pageI + 1); });
+    bOk.addEventListener('click', () => {
+      if (!chosen) return;
+      const f = kind === 'start' ? chosen.idx / chosen.n : (chosen.idx + 1) / chosen.n;
+      finish(chosen.page + f);
+    });
+    show(pageI);
+  });
+}
+
 /* ---------- KRONOMETRE ---------- */
 let T = lsGet('timer', null);   // {bookId, acc, since, startPos, maxPos, segs:[[a,b]]}
 let tInt = null;
@@ -1237,17 +1323,21 @@ const persistT = () => lsSet('timer', T);
 const elapsed = () => T ? T.acc + (T.since ? Date.now() - T.since : 0) : 0;
 
 function effPos() { return S.atEnd ? S.n : S.pos; }
-function startTimer() {
-  const p = effPos();
+async function startTimer() {
+  let p = effPos();
+  if (S.cur && !(T && T.since)) { const w = await pickWord('Başladığın kelime', 'start'); if (w != null) p = w; }   // moda göre sormaz (Ayarlar > Kronometre)
+  if (T && T.since) return;   // seçerken başka yerden başlatıldıysa
   if (!T) T = { bookId: S.cur.id, acc: 0, since: Date.now(), startPos: p, maxPos: p, segs: [] };
   else { T.since = Date.now(); T.startPos = p; T.maxPos = p; }
   persistT(); updateFab(); startTick();
   if (TOUR.active) TOUR.timerTouched = true;
   tourNotify('timerstart');
 }
-function pauseTimer() {
+/* endPos: kullanıcının gösterdiği son kelime (yoksa ekrana göre tahmin); at: Duraklat'a basılan an */
+function pauseTimer(endPos, at) {
   if (!T || !T.since) return;
-  T.acc += Date.now() - T.since; T.since = null;
+  T.acc += (at || Date.now()) - T.since; T.since = null;
+  if (endPos != null && endPos >= T.startPos) T.maxPos = endPos;
   T.segs.push([T.startPos, T.maxPos]);
   T.startPos = T.maxPos = effPos();
   persistT(); updateFab();
@@ -1293,11 +1383,11 @@ function renderPanel() {
   const w = mine ? estWords() : null;
   $('#tpInfo').textContent = !mine ? 'Okumaya başlayınca bas' : (w == null ? 'Kelime sayılıyor…' : '≈ ' + w + ' kelime');
   const b = $('#tpBtns'); b.textContent = '';
-  if (!mine) b.append(h('button', { class: 'btn primary', onclick: () => { startTimer(); renderPanel(); } }, 'Başlat'));
+  if (!mine) b.append(h('button', { class: 'btn primary', onclick: async () => { await startTimer(); renderPanel(); } }, 'Başlat'));
   else {
-    if (T.since) b.append(h('button', { class: 'btn', onclick: () => { pauseTimer(); renderPanel(); } }, 'Duraklat'));
-    else b.append(h('button', { class: 'btn primary', onclick: () => { startTimer(); renderPanel(); } }, 'Devam'));
-    b.append(h('button', { class: 'btn danger', onclick: () => { $('#timerPanel').hidden = true; finishTimer({}); } }, 'Bitir'));
+    if (T.since) b.append(h('button', { class: 'btn', onclick: async () => { const at = Date.now(), e = await pickWord('Bıraktığın kelime', 'end'); pauseTimer(e, at); renderPanel(); } }, 'Duraklat'));
+    else b.append(h('button', { class: 'btn primary', onclick: async () => { await startTimer(); renderPanel(); } }, 'Devam'));
+    b.append(h('button', { class: 'btn danger', onclick: async () => { $('#timerPanel').hidden = true; const at = Date.now(), e = T && T.since ? await pickWord('Bitirdiğin kelime', 'end') : null; finishTimer({ endPos: e, at }); } }, 'Bitir'));
   }
 }
 $('#btnTimer').addEventListener('click', e => {
@@ -1307,9 +1397,9 @@ $('#btnTimer').addEventListener('click', e => {
   if (!p.hidden) { renderPanel(); tourNotify('timerpanel'); }
 });
 
-async function finishTimer({ silent }) {
+async function finishTimer({ silent, endPos, at }) {
   if (!T) return;
-  pauseTimer();
+  pauseTimer(endPos, at);
   const t = T; T = null; persistT(); clearInterval(tInt); updateFab();
   if (TOUR.active) { toast('Deneme: süre kaydedilmedi', 1800); tourNotify('timerend'); return; }
   const seconds = Math.round(t.acc / 1000);
@@ -1598,6 +1688,14 @@ function showSettings() {
   const wrow = h('button', { class: 'item', onclick: () => { const v = !lsGet('wake', true); lsSet('wake', v); sw.classList.toggle('on', v); if (!v) releaseWake(); } },
     h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Ekran açık kalsın')), sw);
   b.append(h('div', { class: 'list' }, wrow));
+  b.append(h('h4', { class: 'sec' }, 'Kronometre: kelime sorma'));
+  const kws = h('div', { class: 'seg' });
+  const drawK = () => {
+    kws.textContent = '';
+    KW_MODES.forEach(([k, lb]) => kws.append(h('button', { class: kwMode() === k ? 'sel' : '', onclick: () => { lsSet('kwMode', k); drawK(); } }, lb)));
+  };
+  drawK(); b.append(kws);
+  b.append(h('p', { class: 'muted' }, 'Başla + bitir: başladığın ve bıraktığın kelimeye dokunursun, hız en doğru hesaplanır. Yalnızca bitir: sadece bıraktığın kelimeyi sorar. Kapalı: ekrana göre tahmin eder, hız biraz düşük çıkabilir.'));
   if (deskMQ.matches) {
     b.append(h('h4', { class: 'sec' }, 'Okuma genişliği (bilgisayar)'));
     const cs = h('div', { class: 'seg' });
