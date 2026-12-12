@@ -1346,7 +1346,7 @@ const elapsed = () => T ? T.acc + (T.since ? Date.now() - T.since : 0) : 0;
 function effPos() { return S.atEnd ? S.n : S.pos; }
 async function startTimer() {
   let p = effPos();
-  if (S.cur && !(T && T.since)) { const w = await pickWord('Başladığın kelime', 'start'); if (w != null) p = w; }   // moda göre sormaz (Ayarlar > Kronometre)
+  if (S.cur && !T) { const w = await pickWord('Başladığın kelime', 'start'); if (w != null) p = w; }   // yalnızca ilk Başlat'ta ve moda göre sorar; Devam'da sormaz (Ayarlar > Kronometre)
   if (T && T.since) return;   // seçerken başka yerden başlatıldıysa
   if (!T) T = { bookId: S.cur.id, acc: 0, since: Date.now(), startPos: p, maxPos: p, segs: [] };
   else { T.since = Date.now(); T.startPos = p; T.maxPos = p; }
@@ -1406,9 +1406,9 @@ function renderPanel() {
   const b = $('#tpBtns'); b.textContent = '';
   if (!mine) b.append(h('button', { class: 'btn primary', onclick: async () => { await startTimer(); renderPanel(); } }, 'Başlat'));
   else {
-    if (T.since) b.append(h('button', { class: 'btn', onclick: async () => { const at = Date.now(), e = await pickWord('Bıraktığın kelime', 'end'); pauseTimer(e, at); renderPanel(); } }, 'Duraklat'));
+    if (T.since) b.append(h('button', { class: 'btn', onclick: () => { pauseTimer(null, Date.now()); renderPanel(); } }, 'Duraklat'));
     else b.append(h('button', { class: 'btn primary', onclick: async () => { await startTimer(); renderPanel(); } }, 'Devam'));
-    b.append(h('button', { class: 'btn danger', onclick: async () => { $('#timerPanel').hidden = true; const at = Date.now(), e = T && T.since ? await pickWord('Bitirdiğin kelime', 'end') : null; finishTimer({ endPos: e, at }); } }, 'Bitir'));
+    b.append(h('button', { class: 'btn danger', onclick: async () => { $('#timerPanel').hidden = true; const at = Date.now(), e = T ? await pickWord('Bitirdiğin kelime', 'end') : null; finishTimer({ endPos: e, at }); } }, 'Bitir'));
   }
 }
 $('#btnTimer').addEventListener('click', e => {
@@ -1420,7 +1420,8 @@ $('#btnTimer').addEventListener('click', e => {
 
 async function finishTimer({ silent, endPos, at }) {
   if (!T) return;
-  pauseTimer(endPos, at);
+  if (T.since) pauseTimer(endPos, at);
+  else if (endPos != null && T.segs.length) { const sg = T.segs[T.segs.length - 1]; if (endPos >= sg[0]) sg[1] = endPos; }   // ara verilmişse son bölümün bitişi seçilen kelime
   const t = T; T = null; persistT(); clearInterval(tInt); updateFab();
   if (TOUR.active) { toast('Deneme: süre kaydedilmedi', 1800); tourNotify('timerend'); return; }
   const seconds = Math.round(t.acc / 1000);
