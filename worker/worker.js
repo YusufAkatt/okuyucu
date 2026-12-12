@@ -22,6 +22,13 @@ async function aiAdd(env, st, neu) {
   await env.DOCS.put(aiKey(), JSON.stringify({ n, neu: tot }), { expirationTtl: 172800 });
   return aiLeft(env);
 }
+// Sabit sürede karşılaştırma (anahtar tahmin saldırılarına karşı)
+async function safeEq(a, b) {
+  const e = new TextEncoder(), h = async x => new Uint8Array(await crypto.subtle.digest('SHA-256', e.encode(x)));
+  const [x, y] = await Promise.all([h(a), h(b)]);
+  let d = 0; for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i];
+  return d === 0;
+}
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...CORS, 'content-type': 'application/json' } });
 
 export default {
@@ -55,7 +62,7 @@ export default {
     }
 
     // Uygulamadan gelen istekler
-    if (req.headers.get('authorization') !== 'Bearer ' + env.APP_KEY) return json({ error: 'yetkisiz' }, 401);
+    if (!(await safeEq(req.headers.get('authorization') || '', 'Bearer ' + env.APP_KEY))) return json({ error: 'yetkisiz' }, 401);
 
     if (req.method === 'GET' && url.pathname === '/list') {
       const ks = await env.DOCS.list({ prefix: 'doc:' });

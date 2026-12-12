@@ -497,7 +497,7 @@ async function upgradeCovers() {
       try {
         const f = await DB.get('files', b.id);
         if (!f) continue;
-        const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await f.blob.arrayBuffer()) }).promise;
+        const pdf = await pdfjsLib.getDocument({ isEvalSupported: false, data: new Uint8Array(await f.blob.arrayBuffer()) }).promise;
         const c = await makeCover(pdf, 600); pdf.destroy();
         b.cover = c; b.cvq = 2; await DB.put('books', b);
         const im = document.querySelector('.card[data-id="' + b.id + '"] .cover'); if (im) im.src = c;
@@ -533,7 +533,7 @@ async function addFiles(files) {
     loading('Ekleniyor ' + (i + 1) + '/' + files.length + '…');
     try {
       const data = new Uint8Array(await f.arrayBuffer());
-      const pdf = await pdfjsLib.getDocument({ data: data.slice() }).promise;
+      const pdf = await pdfjsLib.getDocument({ isEvalSupported: false, data: data.slice() }).promise;
       const cover = await makeCover(pdf);
       const book = {
         id: uid(), name, size: f.size, pages: pdf.numPages, addedAt: Date.now(), lastRead: 0,
@@ -582,7 +582,8 @@ async function tgDownload(f) {
 }
 (function () { // kurulum bağlantısı: #tg=adres|anahtar
   const m = /[#&]tg=([^&]+)/.exec(location.hash);
-  if (m) { const ok = tgSetup(decodeURIComponent(m[1])); history.replaceState(null, '', location.pathname + location.search); if (ok) setTimeout(() => toast('Telegram bağlandı. + > Telegram\'dan getir'), 1200); }
+  if (m) { let host = ''; try { host = new URL(decodeURIComponent(m[1]).split('|')[0]).host; } catch (e) {}
+    const ok = !!host && confirm('Bu bağlantı uygulamayı şu sunucuya bağlayacak:\n' + host + '\n\nBu senin Worker adresin mi?') && tgSetup(decodeURIComponent(m[1])); history.replaceState(null, '', location.pathname + location.search); if (ok) setTimeout(() => toast('Telegram bağlandı. + > Telegram\'dan getir'), 1200); }
 })();
 async function showTelegram() {
   const sh = sheet('Telegram\'dan getir');
@@ -681,7 +682,7 @@ async function openBook(id) {
     const f = await DB.get('files', id);
     if (!f) throw new Error('dosya yok');
     const data = new Uint8Array(await f.blob.arrayBuffer());
-    const pdf = await pdfjsLib.getDocument({ data }).promise;
+    const pdf = await pdfjsLib.getDocument({ isEvalSupported: false, data }).promise;
 
     $('#libView').hidden = true; $('#readerView').hidden = false;
     S.token++;
@@ -1559,7 +1560,7 @@ async function openPreview(bookId, markId, opts = {}) {
     else {
       const f = await DB.get('files', bookId);
       if (!f) throw new Error('Kitap dosyası bulunamadı');
-      pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await f.blob.arrayBuffer()) }).promise; own = true;
+      pdf = await pdfjsLib.getDocument({ isEvalSupported: false, data: new Uint8Array(await f.blob.arrayBuffer()) }).promise; own = true;
     }
   } catch (e) { loading(''); return modal({ title: 'Sayfa açılamadı', text: String(e && e.message || e) }); }
   loading('');
