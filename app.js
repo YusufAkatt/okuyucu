@@ -1786,7 +1786,11 @@ function showSettings() {
   const sstat = h('p', { class: 'muted', id: 'syncStat' }, lsGet('syncStatus', ''));
   b.append(h('div', { class: 'list' },
     h('button', { class: 'item', onclick: async () => { const v = !syncOn(); lsSet('driveSync', v); ssw.classList.toggle('on', v); if (v) { sstat.textContent = 'Bağlanılıyor…'; await syncNow(true); } } },
-      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Hesapla eşitle (tüm cihazlar)'), h('div', { class: 'l2' }, 'Google hesabınla giriş. Kaldığın sayfa, yer imleri, vurgular, tema ve kitaplar tüm cihazlarda aynı olur. Pil için yalnızca uygulamayı açınca, kitabı kapatınca ve okurken en çok 3 dakikada bir eşitlenir. Her cihazda bir kez açman yeter.')), ssw)), sstat);
+      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Hesapla eşitle (tüm cihazlar)'), h('div', { class: 'l2' }, 'Google hesabınla giriş. Kaldığın sayfa, yer imleri, vurgular, tema ve kitaplar tüm cihazlarda aynı olur. Pil için yalnızca uygulamayı açınca, kitabı kapatınca ve okurken en çok 30 dakikada bir eşitlenir. Her cihazda bir kez açman yeter.')), ssw)), sstat);
+  const lsw = h('div', { class: 'switch' + (lsGet('lowPower', false) ? ' on' : '') }, h('i'));
+  b.append(h('div', { class: 'list' },
+    h('button', { class: 'item', onclick: () => { const v = !lsGet('lowPower', false); lsSet('lowPower', v); lsw.classList.toggle('on', v); applyLP(); } },
+      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Pil tasarrufu modu'), h('div', { class: 'l2' }, 'iPhone\'daki Düşük Güç Modu\'nu uygulama okuyamaz; telefonda pil tasarrufunu açtığında bunu da aç. Açıkken gül hareket etmez, eşitleme ve otomatik yedek durur.')), lsw)));
   b.append(h('p', { class: 'muted' }, 'Yedek ve "Wi-Fi\'de misin?" sorusu kaç günde bir sorulsun?'));
   const iseg = h('div', { class: 'seg' });
   const drawI = () => {
@@ -1986,6 +1990,7 @@ const driveAskDays = () => { const n = Number(lsGet('driveAskDays', 7)); return 
 const driveAutoOn = () => lsGet('driveAuto', !!lsGet('lastDrive', 0));
 /* ayarlanan günde bir (varsayılan 7): PDF yükleme gerekiyorsa Wi-Fi'de misin diye sorar, gerekmiyorsa sessizce küçük yedek alır */
 async function maybeDriveDaily() {
+  if (lowPower()) return;
   if (!driveAutoOn() || !driveCid() || !S.books.length || TOUR.active) return;
   const day = dayKey();
   const lastAsk = lsGet('driveAskDay', '');
@@ -2008,10 +2013,16 @@ async function maybeDriveDaily() {
    "Okuyucu Yedek" klasöründe küçük bir okuyucu-konum.json dosyası. Kitap başına en yeni okuma kazanır.
    Okurken sayfa değiştikçe (en sık 25 sn'de bir), uygulama arka plana gidince ve kitap kapanınca yüklenir;
    uygulama açılınca, öne gelince ve kitap açılırken indirilip uygulanır. */
+/* PİL TASARRUFU: iOS Safari Low Power Mode'u doğrudan okutmaz. Elle anahtar (Ayarlar) + Battery API varsa (Android/Chrome) şarjda değilken %20 ve altı */
+let batLow = false;
+const lowPower = () => !!lsGet('lowPower', false) || batLow;
+function applyLP() { document.documentElement.toggleAttribute('data-lp', lowPower()); }
+applyLP();
+if (navigator.getBattery) navigator.getBattery().then(bt => { const u = () => { batLow = !bt.charging && bt.level <= 0.2; applyLP(); }; u(); bt.addEventListener('levelchange', u); bt.addEventListener('chargingchange', u); }).catch(() => {});
 const syncOn = () => lsGet('driveSync', !!lsGet('lastDrive', 0));
 const syncKey = b => (b.orig || b.name) + '|' + b.size;
 let syncBusy = null, syncAgain = false, syncPushT = 0, syncLastPush = 0, syncFile = null, syncFolder = null, syncNeedTap = false;
-const SYNC_GAP = 180000;   // okurken en sık 3 dakikada bir yükle (çıkınca/kitabı kapatınca hemen yüklenir)
+const SYNC_GAP = 1800000;   // okurken en sık 30 dakikada bir yükle (çıkınca/kitabı kapatınca hemen yüklenir)
 function syncStatus(t) { lsSet('syncStatus', t); const el = document.getElementById('syncStat'); if (el) el.textContent = t; }
 const SYNC_PREFS = ['theme', 'wake', 'achSound', 'kwMode', 'backupFreq'];
 async function syncLocal() {
@@ -2137,6 +2148,7 @@ async function syncOffers(remote, tok) {
 }
 /* tek seferde bir eşitleme; çalışırken yeni istek gelirse bitince bir kez daha */
 async function syncNow(interactive) {
+  if (!interactive && lowPower()) return;
   if (!syncOn() || TOUR.active || !S.books.length) return;
   if (syncBusy) { syncAgain = true; return syncBusy; }
   syncBusy = (async () => {
