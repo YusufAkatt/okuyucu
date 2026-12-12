@@ -3,7 +3,7 @@
 // Hiçbir şifre bu dosyada yoktur.
 const CORS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-headers': 'authorization,content-type',
+  'access-control-allow-headers': 'authorization,content-type,x-auth',
   'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS',
 };
 // Model listesi: önce ilki denenir; erişim/kaldırılma/boş yanıt olursa sıradakine geçilir. Değiştirmek için bu satırı düzenle
