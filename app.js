@@ -1882,17 +1882,31 @@ function loadGsi() {
   });
   return gsiP;
 }
+/* hata metinlerini sade Türkçeye çevir; e.needTap = giriş penceresi açılamadı (dokunuş gerekir), e.retry = kısa süre sonra kendiliğinden denenebilir */
+function friendlyErr(e) {
+  const m = String((e && e.message) || e || ''), c = e && e.code;
+  if (c === 'popup_failed_to_open') return 'Google giriş penceresi açılamadı. Tekrar dokunup dene.';
+  if (c === 'popup_closed') return 'Giriş penceresi kapandı. Yedeklemek için tekrar dene.';
+  if (/access_denied/.test(m)) return 'Drive izni verilmedi. Tekrar denerken izni onayla.';
+  if (/Failed to fetch|NetworkError|Load failed|network|internet/i.test(m)) return 'İnternet bağlantısı kesildi. Bağlantı gelince tekrar dene.';
+  if (/ 401\b/.test(m)) return 'Google oturumu yenilenemedi. Tekrar giriş yapman gerekiyor.';
+  if (/ 403\b/.test(m) && /rate|quota/i.test(m)) return 'Google çok sık istek aldı. Birkaç dakika sonra tekrar dene.';
+  if (/ 429\b| 5\d\d\b/.test(m)) return 'Google Drive şu an yanıt vermiyor. Biraz sonra tekrar dene.';
+  if (/zaman aşımı/i.test(m)) return 'Giriş çok uzun sürdü. Tekrar dene.';
+  return m;
+}
+function driveErr(msg, code) { const e = new Error(msg); e.code = code; e.needTap = code === 'popup_failed_to_open' || code === 'popup_closed' || code === 'interaction_required' || code === 'immediate_failed' || code === 'login_required' || code === 'consent_required'; return e; }
 function driveToken(interactive) {
   return new Promise(async (res, rej) => {
     if (gTok && gTok.exp > Date.now() + 60000) return res(gTok.t);
     const cid = driveCid();
     if (!cid) return rej(new Error('İstemci kimliği girilmemiş'));
     try { await loadGsi(); } catch (e) { return rej(e); }
-    const to = setTimeout(() => rej(new Error('Giriş zaman aşımı')), 60000);
+    const to = setTimeout(() => rej(driveErr('Giriş zaman aşımı', 'timeout')), 60000);
     const tc = google.accounts.oauth2.initTokenClient({
       client_id: cid, scope: 'https://www.googleapis.com/auth/drive.file',
-      callback: r => { clearTimeout(to); if (r.error) rej(new Error(r.error)); else { gTok = { t: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 }; res(gTok.t); } },
-      error_callback: e => { clearTimeout(to); rej(new Error((e && e.type) || 'giriş iptal edildi')); },
+      callback: r => { clearTimeout(to); if (r.error) rej(driveErr(r.error, r.error)); else { gTok = { t: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 }; res(gTok.t); } },
+      error_callback: e => { clearTimeout(to); const t = (e && e.type) || 'unknown'; rej(driveErr(t, t)); },
     });
     tc.requestAccessToken({ prompt: interactive ? '' : 'none' });
   });
@@ -1901,7 +1915,8 @@ function driveToken(interactive) {
 const DAPI = 'https://www.googleapis.com/drive/v3/files';
 const DAUTH = tok => ({ Authorization: 'Bearer ' + tok });
 async function dJson(r, what) {
-  if (!r.ok) { let t = ''; try { t = (await r.text()).slice(0, 140); } catch (e) {} throw new Error(what + ' hatası ' + r.status + (t ? ' · ' + t : '')); }
+  if (!r.ok) { let t = ''; try { t = (await r.text()).slice(0, 140); } catch (e) {} if (r.status === 401) gTok = null;   // süresi dolmuş anahtar: bir dahakine yenisi alınsın
+    const e = new Error(what + ' hatası ' + r.status + (t ? ' · ' + t : '')); e.retry = r.status === 401 || r.status === 429 || r.status >= 500; throw e; }
   return r.json();
 }
 async function driveFind(tok, name, parent) {
@@ -1936,7 +1951,15 @@ async function driveUpload(tok, { name, parent, blob, mime, id }) {
 }
 const fmtNow = t => new Date(t).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' });
 /* withPdfs: yüklenmemiş PDF'leri de yükle. Sonuç: {ok, up, failed, err} */
+let backupNeedTap = false;
 async function driveBackup(interactive, withPdfs, showProg) {
+  let r = await driveBackupOnce(interactive, withPdfs, showProg);
+  /* geçici hata (süresi dolan anahtar, ağ kesintisi, Drive'ın meşgul olması): kullanıcıya göstermeden bir kez daha dene */
+  if (!r.ok && r.retry) { await new Promise(res => setTimeout(res, 2500)); r = await driveBackupOnce(interactive, withPdfs, showProg); }
+  backupNeedTap = !r.ok && !interactive && !!r.needTap;
+  return r;
+}
+async function driveBackupOnce(interactive, withPdfs, showProg) {
   let up = 0, failed = 0, err = '';
   try {
     const tok = await driveToken(interactive);
@@ -1951,7 +1974,7 @@ async function driveBackup(interactive, withPdfs, showProg) {
           if (!f) continue;
           const res = await driveUpload(tok, { name: 'kitap-' + bk.id + '.pdf', parent: folder, blob: f.blob, mime: 'application/pdf' });
           bk.driveId = res.id; await DB.put('books', bk); up++;
-        } catch (e) { failed++; err = e.message || String(e); console.error(e); }
+        } catch (e) { failed++; err = friendlyErr(e); console.error(e); }
       }
     }
     if (showProg) loading('Bilgiler yükleniyor…');
@@ -1963,9 +1986,14 @@ async function driveBackup(interactive, withPdfs, showProg) {
     lsSet('driveStatus', 'Son Drive yedeği: ' + fmtNow(now) + (failed ? ' · ' + failed + ' PDF yüklenemedi' : ''));
     return { ok: true, up, failed, err };
   } catch (e) {
-    err = e.message || String(e);
-    lsSet('driveStatus', 'Drive yedeği başarısız: ' + err + (interactive ? '' : ' (Ayarlar\'dan elle bağlan.)'));
-    return { ok: false, up, failed, err };
+    err = friendlyErr(e);
+    const net = !e.code && !e.status && /Failed to fetch|NetworkError|Load failed/i.test(e.message || '');
+    const retry = !!(e.retry || net || e.code === 'timeout');
+    /* sessiz denemede giriş penceresi açılamadıysa hata göstermeyiz; ilk dokunuşta tekrar denenir */
+    if (!interactive && e.needTap) lsSet('driveStatus', 'Yedek bekliyor: ekrana dokununca tamamlanacak.');
+    else lsSet('driveStatus', 'Drive yedeği başarısız: ' + err);
+    console.warn('driveBackup', e);
+    return { ok: false, up, failed, err, retry, needTap: !!e.needTap };
   } finally { if (showProg) loading(''); }
 }
 async function driveBackupUI(withPdfs) {
@@ -2065,10 +2093,10 @@ async function syncNow(interactive) {
   syncBusy = (async () => {
     try { await syncRun(interactive); }
     catch (e) {
-      const m = e.message || String(e);
+      const m = friendlyErr(e);
       syncFolder = null; syncFile = null;   // bir dahakine klasörü/dosyayı baştan bul
-      syncNeedTap = !interactive;
-      syncStatus('Eşitlenemedi: ' + m + (interactive ? '' : ' · ekrana dokununca tekrar denenecek'));
+      syncNeedTap = !interactive && (!!e.needTap || !!e.retry || !navigator.onLine);
+      syncStatus('Eşitlenemedi: ' + m + (syncNeedTap ? ' · ekrana dokununca tekrar denenecek' : ''));
       console.warn('sync', e);
     } finally { syncBusy = null; if (syncAgain) { syncAgain = false; setTimeout(() => syncNow(false), 500); } }
   })();
@@ -2082,7 +2110,12 @@ document.addEventListener('visibilitychange', () => { if (syncOn()) { clearTimeo
 window.addEventListener('pagehide', () => { if (syncOn()) syncNow(false); });
 window.addEventListener('online', () => syncNow(false));
 /* otomatik yenilenemeyen giriş için: ekrana ilk dokunuşta (kullanıcı hareketiyle) tekrar dene */
-document.addEventListener('pointerdown', () => { if (syncNeedTap && !syncBusy) { syncNeedTap = false; syncNow(true); } }, { passive: true });
+document.addEventListener('click', () => {
+  if (syncNeedTap && !syncBusy) { syncNeedTap = false; syncNow(true); }
+  if (backupNeedTap && driveAutoOn()) { backupNeedTap = false; driveBackup(true, false, false).then(r => { if (r.ok) renderLibrary(); }); }
+}, { passive: true });
+/* Google giriş betiği önceden yüklensin: pencere, dokunuş anında gecikmeden açılabilsin (iPhone bunu şart koşar) */
+setTimeout(() => { if (driveCid() && (driveAutoOn() || syncOn())) loadGsi().catch(() => {}); }, 1500);
 
 /* yedeği uygula (dosyadan ya da Drive'dan) */
 async function applyBackup(data) {
