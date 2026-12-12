@@ -1,10 +1,10 @@
 // Okuyucu için Telegram köprüsü (Cloudflare Worker).
-// Gerekli ayarlar: KV bağlaması "DOCS"; gizli değişkenler BOT_TOKEN, APP_KEY, WEBHOOK_SECRET.
+// Gerekli ayarlar: KV bağlaması "DOCS"; Workers AI bağlaması "AI" (özet / kitaba soru, ücretsiz kota); gizli değişkenler BOT_TOKEN, APP_KEY, WEBHOOK_SECRET.
 // Hiçbir şifre bu dosyada yoktur.
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-headers': 'authorization,content-type',
-  'access-control-allow-methods': 'GET,DELETE,OPTIONS',
+  'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS',
 };
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...CORS, 'content-type': 'application/json' } });
 
@@ -53,6 +53,22 @@ export default {
       if (!g.ok) return json({ error: g.description || 'getFile' }, 502);
       const r = await fetch('https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + g.result.file_path);
       return new Response(r.body, { status: r.status, headers: { ...CORS, 'content-type': 'application/pdf' } });
+    }
+    if (req.method === 'POST' && url.pathname === '/ai') {
+      if (!env.AI) return json({ error: 'AI bağlaması yok' }, 501);
+      const b = await req.json().catch(() => ({}));
+      const system = String(b.system || '').slice(0, 2000), user = String(b.user || '').slice(0, 24000);
+      if (!user) return json({ error: 'boş' }, 400);
+      try {
+        const r = await env.AI.run(env.AI_MODEL || '@cf/google/gemma-3-12b-it', {
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 700, temperature: 0.3,
+        });
+        const text = (r && (r.response || (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content))) || '';
+        return json({ text: String(text) });
+      } catch (e) {
+        const m = String(e && e.message || e);
+        return json({ error: m.slice(0, 200) }, /limit|quota|neuron|capacity/i.test(m) ? 429 : 502);
+      }
     }
     if (req.method === 'DELETE' && url.pathname.startsWith('/doc/')) {
       await env.DOCS.delete('doc:' + decodeURIComponent(url.pathname.slice(5)));

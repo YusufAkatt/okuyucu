@@ -27,6 +27,7 @@ const ICON = {
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/>',
   flame: '<path d="M12 12c2-2.96 0-7-1-8 0 3.04-1.77 4.74-3 6-1.23 1.26-2 3.24-2 5a6 6 0 1012 0c0-1.53-1.06-3.94-2-5-1.79 3-2.79 3-4 2z"/>',
   target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>',
+  ask: '<path d="M4 5h16v11H9l-5 4z"/><path d="M12 8.5v.01M12 11.5c0-1 1.5-1.2 1.5-2.4"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
 };
 function icon(name) {
@@ -1685,6 +1686,201 @@ function showSearch() {
   setTimeout(() => inp.focus(), 100);
 }
 
+/* ---------- KİTABA SOR / BÖLÜM ÖZETİ ---------- */
+/* Arama ve cümle seçimi cihazda yapılır (sıfır maliyet). Yapay zekâ yalnızca kullanıcı bir düğmeye dokununca,
+   seçilmiş kısa parçalarla Worker'ın /ai adresine gider (Cloudflare Workers AI, ücretsiz günlük kota).
+   Pil tasarrufu açıksa, bağlantı yoksa ya da kota dolduysa cihazdaki sonuç gösterilir. */
+const AI_STOP = new Set();
+('bu şu o bir ve ile için ama de da mi mı mu mü ne nasıl neden niçin nerede nerde hangi kim kimdi kimin kime kimi neydi nedir zaman kitap kitapta kitabın ' +
+ 'anlatmıştı anlattı anlatıyor anlatılıyor geçti geçiyor karakter karakteri kavram kavramı hakkında olan oldu olarak gibi çok daha en her bazı ya ki ' +
+ 'var yok mu olduğu kişi kişiydi').split(' ').forEach(w => { AI_STOP.add(w); AI_STOP.add(w.slice(0, 5)); });
+const trLow = s => s.toLocaleLowerCase('tr');
+function aiToks(s) {
+  const out = [];
+  for (const w of trLow(s).split(/[^\p{L}\p{N}]+/u)) {
+    if (w.length < 2 || AI_STOP.has(w)) continue;
+    const st = w.length > 5 ? w.slice(0, 5) : w; // Türkçe ekler için basit kök: ilk 5 harf
+    if (!AI_STOP.has(st)) out.push(st);
+  }
+  return out;
+}
+function aiSents(t) {
+  const m = t.replace(/\s+/g, ' ').match(/[^.!?…]+[.!?…]+["”')\]]*|[^.!?…]+$/g) || [];
+  const out = [];
+  for (let s of m) {
+    s = s.trim();
+    while (s.length > 600) { out.push(s.slice(0, 400)); s = s.slice(400); }
+    if (s.length > 20) out.push(s);
+  }
+  return out;
+}
+/* sayfaları ~900 karakterlik arama parçalarına böler */
+function aiChunks() {
+  if (S.aiCh && S.aiChTok === S.token) return S.aiCh;
+  const ch = [];
+  for (let p = 0; p < S.n; p++) {
+    let cur = '';
+    const flush = () => { if (cur.trim()) ch.push({ p, text: cur.trim(), tk: aiToks(cur) }); cur = ''; };
+    for (const s of aiSents(S.texts[p] || '')) { if (cur.length + s.length > 900) flush(); cur += s + ' '; }
+    flush();
+  }
+  S.aiCh = ch; S.aiChTok = S.token;
+  return ch;
+}
+function aiRank(chunks, q, k) {
+  const qt = [...new Set(aiToks(q))];
+  if (!qt.length || !chunks.length) return [];
+  const N = chunks.length, avg = chunks.reduce((a, c) => a + c.tk.length, 0) / N || 1;
+  const df = {};
+  for (const c of chunks) { c.tf = {}; for (const t of c.tk) c.tf[t] = (c.tf[t] || 0) + 1; for (const t of qt) if (c.tf[t]) df[t] = (df[t] || 0) + 1; }
+  const scored = chunks.map(c => {
+    let sc = 0;
+    for (const t of qt) { const f = c.tf[t]; if (!f) continue; sc += Math.log(1 + (N - df[t] + 0.5) / (df[t] + 0.5)) * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * c.tk.length / avg)); }
+    return { c, sc };
+  }).filter(x => x.sc > 0).sort((a, b) => b.sc - a.sc);
+  return scored.slice(0, k).map(x => x.c);
+}
+/* p0..p1 sayfaları arasından en önemli cümleleri seçer (sık geçen kelimelere göre), sırayı korur. segs: bölüm sayısı, her bölümden eşit pay. */
+function aiCondense(p0, p1, maxChars, segs) {
+  const all = [];
+  for (let p = p0; p <= p1; p++) for (const s of aiSents(S.texts[p] || '')) all.push({ p, s });
+  const total = all.reduce((a, x) => a + x.s.length, 0);
+  if (total <= maxChars) return all;
+  const freq = {};
+  for (const x of all) { x.tk = [...new Set(aiToks(x.s))]; for (const t of x.tk) freq[t] = (freq[t] || 0) + 1; }
+  for (const x of all) x.sc = x.tk.reduce((a, t) => a + (freq[t] > 1 ? freq[t] : 0), 0) / Math.sqrt(x.tk.length + 3);
+  const per = total / segs, out = [];
+  let acc = 0, seg = [], segEnd = per;
+  const pick = () => {
+    let used = 0;
+    const sel = new Set();
+    for (const x of seg.slice().sort((a, b) => b.sc - a.sc)) { if (used + x.s.length > maxChars / segs) continue; sel.add(x); used += x.s.length; }
+    for (const x of seg) if (sel.has(x)) out.push(x);
+    seg = [];
+  };
+  for (const x of all) { seg.push(x); acc += x.s.length; if (acc >= segEnd) { pick(); segEnd += per; } }
+  if (seg.length) pick();
+  return out;
+}
+function aiBest(text, q) { // parçadaki soruyla en çok eşleşen cümleler
+  const qt = new Set(aiToks(q));
+  const ss = aiSents(text).map(x => ({ x, n: new Set(aiToks(x).filter(t => qt.has(t))).size })).sort((a, b) => b.n - a.n).slice(0, 2).map(o => o.x);
+  const r = ss.join(' ') || text;
+  return r.length > 300 ? r.slice(0, 300) + '…' : r;
+}
+const aiPageTag = p => 's. ' + labelOf(p);
+function aiJoin(items) { // aynı sayfadaki cümleleri birleştirip [s. N] etiketi koyar
+  const parts = []; let last = -1;
+  for (const x of items) { if (x.p !== last) { parts.push('\n[' + aiPageTag(x.p) + '] '); last = x.p; } parts.push(x.s + ' '); }
+  return parts.join('').trim();
+}
+const AI_SYS = 'Sen bir kitap okuma yardımcısısın. Yalnızca sana verilen kitap parçalarına dayan, dışarıdan bilgi ekleme, uydurma. ' +
+  'Türkçe, sade ve kısa yaz. Parçalarda cevap yoksa "Okuduğun kısımda bunu bulamadım." de. Sayfa numaralarını (s. 12) şeklinde belirt.';
+async function aiCall(user) {
+  if (lowPower()) throw new Error('Pil tasarrufu modu açık, yapay zekâ çağrılmadı.');
+  if (!tgOk()) throw new Error('Yapay zekâ için Worker bağlantısı (Telegram\'dan getir kurulumu) gerekli.');
+  try {
+    const r = await tgFetch('/ai', { method: 'POST', headers: { authorization: 'Bearer ' + lsGet('tgKey', ''), 'content-type': 'application/json' }, body: JSON.stringify({ system: AI_SYS, user }) });
+    const j = await r.json();
+    if (!j.text) throw new Error('Boş yanıt geldi.');
+    return j.text.trim();
+  } catch (e) {
+    const m = String(e.message);
+    if (/\(404\)/.test(m)) throw new Error('Worker henüz yapay zekâ için güncellenmemiş.');
+    if (/\(429\)/.test(m)) throw new Error('Bugünkü ücretsiz yapay zekâ kotası doldu (yarın yenilenir).');
+    throw e;
+  }
+}
+async function showAsk() {
+  if (!S.cur || !S.pdf) return;
+  const sh = sheet('Kitaba sor');
+  const b = sh.body;
+  const info = h('p', { class: 'muted' });
+  const res = h('div', { class: 'list' });
+  const busy = h('p', { class: 'muted' });
+  const curPage = () => clamp(Math.floor(effPos()), 0, S.n - 1);
+  info.textContent = 'Kaldığın yer: sayfa ' + labelOf(curPage()) + '.';
+  const spo = lsGet('askSpoiler', true);
+  const sw = h('div', { class: 'switch' + (spo ? ' on' : '') }, h('i'));
+  const inp = h('input', { type: 'search', placeholder: 'Örn. Ahmet kimdi? / Entropi nerede anlatıldı?', autocomplete: 'off' });
+  const askBtn = h('button', { class: 'btn primary' }, 'Sor');
+  const bRecent = h('button', { class: 'btn' }, 'Son okuduğum kısmı özetle');
+  const bAll = h('button', { class: 'btn' }, 'Baştan buraya kadar özetle');
+  b.append(info, h('h4', { class: 'sec' }, 'Hatırlat'),
+    h('div', { class: 'searchbox' }, bRecent, bAll),
+    h('h4', { class: 'sec' }, 'Soru sor'),
+    h('div', { class: 'searchbox' }, inp, askBtn),
+    h('div', { class: 'list' }, h('button', { class: 'item', onclick: () => { const v = !lsGet('askSpoiler', true); lsSet('askSpoiler', v); sw.classList.toggle('on', v); } },
+      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Yalnızca okuduğum kısımda ara'), h('div', { class: 'l2' }, 'Açıkken kitabın devamı (henüz okumadığın yerler) taranmaz, sürpriz bozulmaz.')), sw)),
+    busy, res,
+    h('p', { class: 'muted' }, 'Arama cihazında yapılır. Yapay zekâ cevabı için yalnızca seçilen kısa metin parçaları (kitabın tamamı değil) Cloudflare\'e gider; ücretsiz, günlük kotası vardır. Yapay zekâ kullanılamazsa cihazdaki sonuç gösterilir.'));
+  let tok = 0;
+  const lock = on => { [askBtn, bRecent, bAll].forEach(x => x.disabled = on); };
+  async function ready() {
+    if (S.textsDone) return true;
+    const p = ensureText();
+    const iv = setInterval(() => { busy.textContent = 'Metin hazırlanıyor… %' + Math.round((S.textProg || 0) * 100); }, 300);
+    await p; clearInterval(iv); busy.textContent = '';
+    if (!S.textsDone) { busy.textContent = 'Metin okunamadı (taranmış PDF olabilir).'; return false; }
+    return true;
+  }
+  const pageBtn = p => h('button', { class: 'btn', style: 'padding:6px 12px;margin:4px 6px 0 0', onclick: () => { sh.close(); gotoPage(p); } }, aiPageTag(p));
+  function show(title, text, pages, note) {
+    res.textContent = '';
+    const card = h('div', { class: 'item', style: 'display:block' });
+    card.append(h('div', { class: 'l1' }, title));
+    if (note) card.append(h('div', { class: 'l2' }, note));
+    for (const para of text.split(/\n+/)) if (para.trim()) card.append(h('div', { style: 'margin-top:8px;line-height:1.45;user-select:text;-webkit-user-select:text' }, para.trim()));
+    if (pages && pages.length) { const w = h('div', { style: 'margin-top:8px' }); [...new Set(pages)].slice(0, 8).forEach(p => w.append(pageBtn(p))); card.append(w); }
+    res.append(card);
+  }
+  async function summarize(mode) {
+    const my = ++tok; lock(true); res.textContent = '';
+    try {
+      if (!await ready()) return;
+      const end = curPage();
+      const p0 = mode === 'recent' ? Math.max(0, end - 7) : 0;
+      const label = mode === 'recent' ? 'Son okuduğun kısım (s. ' + labelOf(p0) + '–' + labelOf(end) + ')' : 'Baştan buraya kadar (s. ' + labelOf(0) + '–' + labelOf(end) + ')';
+      const segs = mode === 'recent' ? 4 : 10;
+      const items = aiCondense(p0, end, mode === 'recent' ? 9000 : 12000, segs);
+      if (!items.length) { busy.textContent = 'Bu aralıkta okunabilir yazı yok.'; return; }
+      busy.textContent = 'Özet hazırlanıyor…';
+      try {
+        const txt = await aiCall('Aşağıda kitaptan okuduğum kısımların seçilmiş parçaları var. Bana bu kısmın kısa bir hatırlatma özetini yaz: ana olaylar/fikirler ve önemli kişi ya da kavramlar. En çok 8 kısa madde, her madde "- " ile başlasın, sayfa numarası ekle.\n\n' + aiJoin(items));
+        if (my === tok) show(label, txt, items.map(x => x.p), 'Yapay zekâ özeti');
+      } catch (e) {
+        if (my !== tok) return;
+        const small = aiCondense(p0, end, mode === 'recent' ? 1800 : 2600, segs);
+        show(label, small.map(x => '(' + aiPageTag(x.p) + ') ' + x.s).join('\n'), small.map(x => x.p), 'Yapay zekâ kullanılamadı: ' + e.message + ' Cihazda seçilen önemli cümleler:');
+      }
+    } finally { if (my === tok) { busy.textContent = ''; lock(false); } }
+  }
+  async function ask() {
+    const q = inp.value.trim();
+    if (q.length < 3) { busy.textContent = 'Sorunu yaz.'; return; }
+    const my = ++tok; lock(true); res.textContent = '';
+    try {
+      if (!await ready()) return;
+      const lim = lsGet('askSpoiler', true) ? curPage() : S.n - 1;
+      const hits = aiRank(aiChunks().filter(c => c.p <= lim), q, 5);
+      if (!hits.length) { busy.textContent = ''; show('Sonuç yok', 'Bu kelimelerle eşleşen bir yer bulamadım. Başka kelimeyle dene' + (lim < S.n - 1 ? ' ya da "Yalnızca okuduğum kısımda ara"yı kapat.' : '.'), [], ''); return; }
+      const ordered = hits.slice().sort((a, b) => a.p - b.p);
+      busy.textContent = 'Cevap hazırlanıyor…';
+      try {
+        const txt = await aiCall('Soru: ' + q + '\n\nKitaptan ilgili parçalar:\n' + aiJoin(ordered.map(c => ({ p: c.p, s: c.text }))) + '\n\nSoruyu yalnızca bu parçalara dayanarak kısaca cevapla ve ilgili sayfa numaralarını belirt.');
+        if (my === tok) show(q, txt, ordered.map(c => c.p), 'Yapay zekâ cevabı (bulunan yerlere göre; hatalı olabilir, sayfalara bak)');
+      } catch (e) {
+        if (my !== tok) return;
+        show(q, ordered.map(c => '(' + aiPageTag(c.p) + ') ' + aiBest(c.text, q)).join('\n'), ordered.map(c => c.p), 'Yapay zekâ kullanılamadı: ' + e.message + ' Cihazda bulunan en ilgili yerler:');
+      }
+    } finally { if (my === tok) { busy.textContent = ''; lock(false); } }
+  }
+  bRecent.addEventListener('click', () => summarize('recent'));
+  bAll.addEventListener('click', () => summarize('all'));
+  askBtn.addEventListener('click', ask);
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') ask(); });
+}
+
 /* ---------- ayarlar ---------- */
 function showSettings() {
   const sh = sheet('Ayarlar');
@@ -2302,7 +2498,7 @@ async function driveRestore() {
 /* ---------- bağlantılar ---------- */
 function wire() {
   setIcon($('#btnAdd'), 'plus'); setIcon($('#btnSettings'), 'gear');
-  setIcon($('#btnSearch'), 'search'); setIcon($('#btnMark'), 'mark');
+  setIcon($('#btnSearch'), 'search'); setIcon($('#btnAsk'), 'ask'); setIcon($('#btnMark'), 'mark');
   setIcon($('#btnMarks'), 'marks'); setIcon($('#btnBright'), 'sun'); setIcon($('#btnLibSearch'), 'search');
   $('#backIcon').append(icon('back')); updateFab();
   $('#btnLibSearch').addEventListener('click', () => { $('#libScroll').scrollTo({ top: 0, behavior: 'smooth' }); setTimeout(() => $('#libSearch').focus(), 250); });
@@ -2325,6 +2521,7 @@ function wire() {
   $('#restoreInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) doRestore(f); });
   $('#btnBack').addEventListener('click', closeBook);
   $('#btnSearch').addEventListener('click', showSearch);
+  $('#btnAsk').addEventListener('click', showAsk);
   $('#btnMark').addEventListener('click', toggleMark);
   $('#btnMarks').addEventListener('click', showMarks);
   setIcon($('#btnHl'), 'pen');

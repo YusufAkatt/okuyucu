@@ -381,3 +381,6 @@ svg[hidden]{display:none}
 
 /* pil tasarrufu: sonsuz animasyonlar (gül sallanması vb.) tek turda durur */
 html[data-lp] :not(.spinner){animation-iteration-count:1 !important}
+
+.btn:disabled{opacity:.4;pointer-events:none}
+.searchbox{flex-wrap:wrap}
