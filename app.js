@@ -121,18 +121,28 @@ function sheet(title, onClose) {
 /* ---------- veritabanı ---------- */
 const DB = {
   db: null,
+  /* Sürüm numarası verilmeden açılır: başka bir sürümün oluşturduğu (örn. sürüm 2) veri tabanı hata vermeden olduğu gibi açılır, veriye dokunulmaz.
+     Eksik depo varsa yalnızca onlar eklenir; mevcut depolar ve kayıtlar silinmez. */
   open() {
-    return new Promise((res, rej) => {
-      const r = indexedDB.open('kitap-okuyucu', 1);
-      r.onupgradeneeded = () => {
-        const d = r.result;
-        d.createObjectStore('books', { keyPath: 'id' });
-        d.createObjectStore('files', { keyPath: 'id' });
-        d.createObjectStore('bookmarks', { keyPath: 'id', autoIncrement: true }).createIndex('bookId', 'bookId');
-        d.createObjectStore('sessions', { keyPath: 'id', autoIncrement: true }).createIndex('bookId', 'bookId');
-      };
-      r.onsuccess = () => { this.db = r.result; res(); };
+    const NEED = { books: { keyPath: 'id' }, files: { keyPath: 'id' }, bookmarks: { keyPath: 'id', autoIncrement: true, idx: 'bookId' }, sessions: { keyPath: 'id', autoIncrement: true, idx: 'bookId' } };
+    const mk = (d, tx) => {
+      for (const n in NEED) {
+        const o = NEED[n]; let st;
+        if (!d.objectStoreNames.contains(n)) { st = d.createObjectStore(n, o.autoIncrement ? { keyPath: o.keyPath, autoIncrement: true } : { keyPath: o.keyPath }); if (o.idx) st.createIndex(o.idx, o.idx); }
+        else if (o.idx && tx) { st = tx.objectStore(n); if (!st.indexNames.contains(o.idx)) st.createIndex(o.idx, o.idx); }
+      }
+    };
+    const go = ver => new Promise((res, rej) => {
+      const r = ver ? indexedDB.open('kitap-okuyucu', ver) : indexedDB.open('kitap-okuyucu');
+      r.onupgradeneeded = () => mk(r.result, r.transaction);
+      r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
+      r.onblocked = () => rej(new Error('blocked'));
+    });
+    return go().then(async d => {
+      if (Object.keys(NEED).every(n => d.objectStoreNames.contains(n))) { this.db = d; return; }
+      const v = d.version; d.close();
+      this.db = await go(v + 1);
     });
   },
   req(store, mode, fn) {
@@ -2503,7 +2513,9 @@ async function init() {
   applyTheme();
   wire();
   try { await DB.open(); } catch (e) {
-    await modal({ title: 'Depolama açılamadı', text: 'Bu tarayıcı veri saklamayı engelliyor (özel gezinme olabilir).' });
+    console.error(e);
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) setupUpdates();   // hata olsa da güncelleme alınabilsin
+    await modal({ title: 'Depolama açılamadı', text: 'Kitaplar silinmedi. Uygulamayı kapatıp açmayı dene; olmazsa güncellemeyi denetle. (' + String(e && e.message || e) + ')' });
     return;
   }
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
