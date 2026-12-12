@@ -195,7 +195,7 @@ function pct(b) { return Math.round((b.finished ? 1 : (b.progress || 0)) * 100);
 S.sessions = []; S.libQuery = ''; S.bbox = []; S.fit = null; S.wpm = null;
 const trLower = s => s.toLocaleLowerCase('tr');
 function wpmOf(arr) {
-  const a = arr.filter(s => s.words > 0 && s.seconds > 0);
+  const a = arr.filter(s => s.words > 0 && s.seconds > 0 && !s.ex);   // süre ağırlıklı: toplam kelime ÷ toplam dakika; ex = ortalamadan hariç
   const w = a.reduce((x, s) => x + s.words, 0), t = a.reduce((x, s) => x + s.seconds, 0);
   return t ? w / (t / 60) : null;
 }
@@ -2043,20 +2043,47 @@ function showSettings() {
   drawI(); b.append(iseg);
 }
 
+/* Kelime seçici (PR 21, 11 Aralık 2026 18:48 UTC) öncesi kronometre sayımları eksik sayıyordu: bir kez sorup siler ya da ortalamadan çıkarır */
+const KW_CUTOFF = Date.UTC(2026, 11, 11, 18, 48);
+async function maybeOldSessions() {
+  if (lsGet('oldSessDone', '') || TOUR.active) return;
+  const old = S.sessions.filter(s => s.date < KW_CUTOFF);
+  if (!old.length) { lsSet('oldSessDone', 'none'); return; }
+  const dt = d => new Date(d).toLocaleDateString('tr-TR', { dateStyle: 'medium' });
+  const dates = old.map(s => s.date), tmin = Math.round(old.reduce((x, s) => x + (s.seconds || 0), 0) / 60);
+  const allAvg = wpmOf(S.sessions.map(s => Object.assign({}, s, { ex: 0 }))), newAvg = wpmOf(S.sessions.filter(s => s.date >= KW_CUTOFF));
+  const fmt = v => v ? Math.round(v) + ' kelime/dk' : 'kayıt yok';
+  const r = await modal({ title: 'Eski sayımlar', text: 'Kelime seçici gelmeden önceki ' + old.length + ' kronometre kaydı eksik sayıyor.\n\nTarih: ' + dt(Math.min(...dates)) + ' – ' + dt(Math.max(...dates)) +
+    '\nToplam: ' + tmin + ' dk\nOrtalama şimdi: ' + fmt(allAvg) + '\nEskiler çıkınca: ' + fmt(newAvg) + '\n\nSilmek geri alınamaz; önce yedek almanı öneririm.',
+    buttons: [{ id: 'bak', label: 'Önce yedek al, sonra sil', primary: true }, { id: 'ex', label: 'Silme, sadece ortalamadan çıkar' }, { id: 'later', label: 'Şimdi değil' }] });
+  if (r.id === 'ex') {
+    for (const s of old) { s.ex = 1; await DB.put('sessions', s); }
+    lsSet('oldSessDone', 'excluded'); S.wpm = S.cur ? wpmFor(S.cur.id) : null; toast('Eski sayımlar ortalamadan çıkarıldı', 2200);
+  } else if (r.id === 'bak') {
+    await doBackup();
+    const c = await modal({ title: 'Kalıcı silinsin mi?', text: old.length + ' eski kayıt bu cihazdan silinecek ve yedekten içe aktarsan da geri gelmeyecek. Yedeği aldığından emin ol.', buttons: [{ id: 'del', label: 'Evet, sil', danger: true }, { id: 'no', label: 'Vazgeç' }] });
+    if (c.id === 'del') {
+      for (const s of old) await DB.del('sessions', s.id);
+      S.sessions = S.sessions.filter(s => s.date >= KW_CUTOFF); S.wpm = S.cur ? wpmFor(S.cur.id) : null;
+      lsSet('oldSessDone', 'deleted'); toast(old.length + ' eski kayıt silindi', 2200);
+    }
+  }
+}
+
 async function showHistory() {
   const sh = sheet('Okuma geçmişi');
   const ses = (await DB.all('sessions')).sort((a, b) => b.date - a.date);
-  const withW = ses.filter(s => s.words != null && s.words > 0);
+  const withW = ses.filter(s => s.words != null && s.words > 0 && !s.ex);
   const tw = withW.reduce((s, x) => s + x.words, 0), tsec = withW.reduce((s, x) => s + x.seconds, 0);
   const avg = tsec ? Math.round(tw / (tsec / 60)) : null;
   sh.body.append(h('div', { class: 'stat' },
-    h('b', {}, avg != null ? avg : '—'), ' kelime/dk (genel ortalama)', h('br'),
+    h('b', {}, avg != null ? avg : '—'), ' kelime/dk (genel ortalama)', h('br'), h('span', { class: 'muted' }, 'Toplam kelime ÷ toplam dakika: uzun okuma kısa okumadan çok daha ağır sayılır.'), h('br'),
     ses.length + ' okuma · toplam ' + fmtDur(ses.reduce((s, x) => s + x.seconds, 0))));
   const list = h('div', { class: 'list', style: 'margin-top:12px' });
   if (!ses.length) list.append(h('p', { class: 'muted' }, 'Henüz kayıt yok. Okurken yuvarlak kronometre butonunu kullan.'));
   ses.forEach(s => list.append(h('div', { class: 'item' }, h('div', { class: 'grow' },
     h('div', { class: 'l1' }, s.bookName),
-    h('div', { class: 'l2' }, new Date(s.date).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' }) + ' · ' + fmtDur(s.seconds) + ' · ' + (s.words != null ? s.words + ' kelime' : 'kelime yok') + (s.wpm != null ? ' · ' + s.wpm + ' kelime/dk' : ''))),
+    h('div', { class: 'l2' }, new Date(s.date).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' }) + ' · ' + fmtDur(s.seconds) + ' · ' + (s.words != null ? s.words + ' kelime' : 'kelime yok') + (s.wpm != null ? ' · ' + s.wpm + ' kelime/dk' : '') + (s.ex ? ' · ortalamaya katılmıyor' : ''))),
     h('button', { class: 'btn danger', onclick: async e => { await DB.del('sessions', s.id); S.sessions = S.sessions.filter(x => x.id !== s.id); sh.close(); showHistory(); } }, 'Sil'))));
   sh.body.append(list);
 }
@@ -2090,7 +2117,7 @@ async function buildBackup() {
     const bm = await DB.byBook('bookmarks', b.id);
     books.push({ name: b.orig || b.name, title: b.name, driveId: b.driveId || null, size: b.size, pages: b.pages, pos: b.pos, progress: b.progress, lastRead: b.lastRead, seconds: b.seconds, finished: b.finished, deleted: !!b.deletedAt, deletedAt: b.deletedAt || null, bookmarks: bm.map(m => ({ page: m.page, date: m.date, hl: m.hl && m.hl.length ? m.hl : undefined })) });
   }
-  const sessions = (await DB.all('sessions')).map(s => ({ bookName: s.bookName, bookSize: s.bookSize, date: s.date, seconds: s.seconds, words: s.words, wpm: s.wpm }));
+  const sessions = (await DB.all('sessions')).map(s => ({ bookName: s.bookName, bookSize: s.bookSize, date: s.date, seconds: s.seconds, words: s.words, wpm: s.wpm, ex: s.ex ? 1 : undefined }));
   saveDaily();
   return JSON.stringify({ app: 'kitap-okuyucu', version: 4, date: Date.now(), books, sessions, daily: DAILY, goal: getGoal(),
     ach: { earned: getAch().earned, pending: getAch().pending || [] }, bestStreak: lsGet('bestStreak', 0),
@@ -2495,6 +2522,7 @@ async function applyBackup(data) {
   let ns = 0;
   for (const s of data.sessions || []) {
     if (have.has(s.date + '|' + s.bookName)) continue;
+    if (lsGet('oldSessDone', '') === 'deleted' && s.date < KW_CUTOFF) continue;   // silinen eski sayımlar yedekten geri gelmesin
     const b = S.books.find(x => (x.orig || x.name) === s.bookName && x.size === s.bookSize) || S.books.find(x => x.name === s.bookName && x.size === s.bookSize);
     await DB.put('sessions', Object.assign({}, s, { bookId: b ? b.id : null })); ns++;
   }
@@ -2780,6 +2808,7 @@ async function init() {
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
   await loadBooks();
   await loadSessions();
+  setTimeout(maybeOldSessions, 2500);
   if (!lsGet('firstRun', 0)) lsSet('firstRun', Date.now());
   applyBright();
   renderLibrary();
