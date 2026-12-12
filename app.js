@@ -569,7 +569,10 @@ async function tgFetch(path, opt) {
   try { r = await fetch(lsGet('tgUrl', '') + path, Object.assign({ headers: { authorization: 'Bearer ' + lsGet('tgKey', '') } }, opt)); }
   catch (e) { throw new Error('İnternete ulaşılamadı.'); }
   if (r.status === 401) throw new Error('Bağlantı anahtarı geçersiz. Bağlantıyı kaldırıp yeniden kur.');
-  if (!r.ok) throw new Error('Sunucu yanıt vermedi (' + r.status + ').');
+  if (!r.ok) {
+    let d = ''; try { d = (await r.json()).error || ''; } catch (e) {}
+    const er = new Error('Sunucu yanıt vermedi (' + r.status + ').'); er.status = r.status; er.detail = d; throw er;
+  }
   return r;
 }
 const tgList = async () => (await (await tgFetch('/list')).json()).docs;
@@ -1776,20 +1779,28 @@ function aiJoin(items) { // aynı sayfadaki cümleleri birleştirip [s. N] etike
 }
 const AI_SYS = 'Sen bir kitap okuma yardımcısısın. Yalnızca sana verilen kitap parçalarına dayan, dışarıdan bilgi ekleme, uydurma. ' +
   'Türkçe, sade ve kısa yaz. Parçalarda cevap yoksa "Okuduğun kısımda bunu bulamadım." de. Sayfa numaralarını (s. 12) şeklinde belirt.';
+let aiQuota = null; // Worker'ın bildirdiği günlük kalan hak
+const aiQuotaText = () => aiQuota ? (aiQuota.left > 0 ? 'Bugün yaklaşık ' + aiQuota.left + ' soru hakkın kaldı (günlük ücretsiz hak, gece 03:00\'te yenilenir).' : 'Bugünkü ücretsiz yapay zekâ hakkın doldu (gece 03:00\'te yenilenir).') : '';
 async function aiCall(user) {
   if (lowPower()) throw new Error('Pil tasarrufu modu açık, yapay zekâ çağrılmadı.');
   if (!tgOk()) throw new Error('Yapay zekâ için Worker bağlantısı (Telegram\'dan getir kurulumu) gerekli.');
   try {
     const r = await tgFetch('/ai', { method: 'POST', headers: { authorization: 'Bearer ' + lsGet('tgKey', ''), 'content-type': 'application/json' }, body: JSON.stringify({ system: AI_SYS, user }) });
     const j = await r.json();
+    if (j.left) aiQuota = j.left;
     if (!j.text) throw new Error('Boş yanıt geldi.');
     return j.text.trim();
   } catch (e) {
-    const m = String(e.message);
-    if (/\(404\)/.test(m)) throw new Error('Worker henüz yapay zekâ için güncellenmemiş.');
-    if (/\(429\)/.test(m)) throw new Error('Bugünkü ücretsiz yapay zekâ kotası doldu (yarın yenilenir).');
+    if (e.status === 404) throw new Error('Worker henüz yapay zekâ için güncellenmemiş.');
+    if (e.status === 429) { aiQuota = { left: 0 }; throw new Error('Bugünkü ücretsiz yapay zekâ hakkı doldu (gece 03:00\'te yenilenir).'); }
+    if (e.status === 501) throw new Error('Worker\'da Workers AI bağlaması yok.');
+    if (e.detail) throw new Error('Worker hatası: ' + e.detail);
     throw e;
   }
+}
+async function aiRefreshQuota() {
+  if (lowPower() || !tgOk()) return;
+  try { aiQuota = await (await tgFetch('/ai-left')).json(); } catch (e) {}
 }
 async function showAsk() {
   if (!S.cur || !S.pdf) return;
@@ -1798,6 +1809,8 @@ async function showAsk() {
   const info = h('p', { class: 'muted' });
   const res = h('div', { class: 'list' });
   const busy = h('p', { class: 'muted' });
+  const quota = h('p', { class: 'muted' });
+  const showQuota = () => { quota.textContent = aiQuotaText(); };
   const curPage = () => clamp(Math.floor(effPos()), 0, S.n - 1);
   info.textContent = 'Kaldığın yer: sayfa ' + labelOf(curPage()) + '.';
   const spo = lsGet('askSpoiler', true);
@@ -1812,8 +1825,9 @@ async function showAsk() {
     h('div', { class: 'searchbox' }, inp, askBtn),
     h('div', { class: 'list' }, h('button', { class: 'item', onclick: () => { const v = !lsGet('askSpoiler', true); lsSet('askSpoiler', v); sw.classList.toggle('on', v); } },
       h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Yalnızca okuduğum kısımda ara'), h('div', { class: 'l2' }, 'Açıkken kitabın devamı (henüz okumadığın yerler) taranmaz, sürpriz bozulmaz.')), sw)),
-    busy, res,
+    busy, quota, res,
     h('p', { class: 'muted' }, 'Arama cihazında yapılır. Yapay zekâ cevabı için yalnızca seçilen kısa metin parçaları (kitabın tamamı değil) Cloudflare\'e gider; ücretsiz, günlük kotası vardır. Yapay zekâ kullanılamazsa cihazdaki sonuç gösterilir.'));
+  showQuota(); aiRefreshQuota().then(showQuota);
   let tok = 0;
   const lock = on => { [askBtn, bRecent, bAll].forEach(x => x.disabled = on); };
   async function ready() {
@@ -1853,7 +1867,7 @@ async function showAsk() {
         const small = aiCondense(p0, end, mode === 'recent' ? 1800 : 2600, segs);
         show(label, small.map(x => '(' + aiPageTag(x.p) + ') ' + x.s).join('\n'), small.map(x => x.p), 'Yapay zekâ kullanılamadı: ' + e.message + ' Cihazda seçilen önemli cümleler:');
       }
-    } finally { if (my === tok) { busy.textContent = ''; lock(false); } }
+    } finally { showQuota(); if (my === tok) { busy.textContent = ''; lock(false); } }
   }
   async function ask() {
     const q = inp.value.trim();
@@ -1873,7 +1887,7 @@ async function showAsk() {
         if (my !== tok) return;
         show(q, ordered.map(c => '(' + aiPageTag(c.p) + ') ' + aiBest(c.text, q)).join('\n'), ordered.map(c => c.p), 'Yapay zekâ kullanılamadı: ' + e.message + ' Cihazda bulunan en ilgili yerler:');
       }
-    } finally { if (my === tok) { busy.textContent = ''; lock(false); } }
+    } finally { showQuota(); if (my === tok) { busy.textContent = ''; lock(false); } }
   }
   bRecent.addEventListener('click', () => summarize('recent'));
   bAll.addEventListener('click', () => summarize('all'));
