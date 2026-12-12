@@ -151,6 +151,13 @@ const DB = {
   byBook(s, id) { return this.req(s, 'readonly', o => o.index('bookId').getAll(id)); },
 };
 
+/* yer imi/vurgu değişince kitabın "değişim zamanı" güncellenir (cihazlar arası eşitleme için) */
+let bmQuiet = false;
+const bmTouch = id => { if (id != null && !bmQuiet) lsSet('bmT_' + id, Date.now()); };
+{ const _put = DB.put.bind(DB), _del = DB.del.bind(DB);
+  DB.put = async (st, v) => { const r = await _put(st, v); if (st === 'bookmarks') bmTouch(v && v.bookId); return r; };
+  DB.del = async (st, k) => { let bid = null; if (st === 'bookmarks' && !bmQuiet) { try { const m = await DB.get(st, k); bid = m && m.bookId; } catch (e) {} } const r = await _del(st, k); bmTouch(bid); return r; }; }
+
 /* ---------- durum ---------- */
 const S = {
   books: [], cur: null, pdf: null, n: 0,
@@ -1779,7 +1786,7 @@ function showSettings() {
   const sstat = h('p', { class: 'muted', id: 'syncStat' }, lsGet('syncStatus', ''));
   b.append(h('div', { class: 'list' },
     h('button', { class: 'item', onclick: async () => { const v = !syncOn(); lsSet('driveSync', v); ssw.classList.toggle('on', v); if (v) { sstat.textContent = 'Bağlanılıyor…'; await syncNow(true); } } },
-      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Okuma konumunu otomatik eşitle'), h('div', { class: 'l2' }, 'Okudukça kaldığın sayfa Drive\'a gider; telefon ve bilgisayarda en son kaldığın yerden devam edersin. Her cihazda bir kez açman yeter.')), ssw)), sstat);
+      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Hesapla eşitle (tüm cihazlar)'), h('div', { class: 'l2' }, 'Google hesabınla giriş. Kaldığın sayfa, yer imleri, vurgular, tema ve kitaplar tüm cihazlarda aynı olur. Pil için yalnızca uygulamayı açınca, kitabı kapatınca ve okurken en çok 3 dakikada bir eşitlenir. Her cihazda bir kez açman yeter.')), ssw)), sstat);
   b.append(h('p', { class: 'muted' }, 'Yedek ve "Wi-Fi\'de misin?" sorusu kaç günde bir sorulsun?'));
   const iseg = h('div', { class: 'seg' });
   const drawI = () => {
@@ -2006,29 +2013,33 @@ const syncKey = b => (b.orig || b.name) + '|' + b.size;
 let syncBusy = null, syncAgain = false, syncPushT = 0, syncLastPush = 0, syncFile = null, syncFolder = null, syncNeedTap = false;
 const SYNC_GAP = 180000;   // okurken en sık 3 dakikada bir yükle (çıkınca/kitabı kapatınca hemen yüklenir)
 function syncStatus(t) { lsSet('syncStatus', t); const el = document.getElementById('syncStat'); if (el) el.textContent = t; }
-function syncLocal() {
+const SYNC_PREFS = ['theme', 'wake', 'achSound', 'kwMode', 'backupFreq'];
+async function syncLocal() {
   const out = {};
   for (const b of S.books) {
     if (b.deletedAt) continue;
     let pos = b.pos || 0, lr = b.lastRead || 0;
     if (S.cur && S.cur.id === b.id && S.posReady) { const p = lsGet('pos_' + b.id, null); pos = S.pos; lr = Math.max(lr, p ? p.t : 0); }
-    out[syncKey(b)] = { pos, progress: b.progress, lastRead: lr, finished: !!b.finished, pages: b.pages };
+    const bm = (await DB.byBook('bookmarks', b.id)).map(m => ({ page: m.page, date: m.date, hl: m.hl && m.hl.length ? m.hl : undefined }));
+    const bmT = lsGet('bmT_' + b.id, 0) || bm.reduce((a, m) => Math.max(a, m.date || 0), 0);
+    out[syncKey(b)] = { pos, progress: b.progress, lastRead: lr, finished: !!b.finished, pages: b.pages, name: b.orig || b.name, title: b.name, size: b.size, driveId: b.driveId || null, bm, bmT };
   }
   return out;
 }
+const prefsNow = () => { const o = {}; for (const k of SYNC_PREFS) o[k] = lsGet(k, null); return o; };
 async function syncRun(interactive) {
   const tok = await driveToken(interactive);
   const folder = syncFolder || (syncFolder = await driveFolder(tok, true));
   if (!syncFile) { const f = await driveFind(tok, 'okuyucu-konum.json', folder); syncFile = f ? f.id : null; }
-  let remote = {};
+  let remote = {}, remotePrefs = null;
   if (syncFile) {
     const r = await fetch(DAPI + '/' + syncFile + '?alt=media', { headers: DAUTH(tok) });
     if (r.status === 404) syncFile = null;
     else if (!r.ok) throw new Error('konum indirilemedi (' + r.status + ')');
-    else { try { const d = JSON.parse(await r.text()); remote = (d && d.books) || {}; } catch (e) { remote = {}; } }
+    else { try { const d = JSON.parse(await r.text()); remote = (d && d.books) || {}; remotePrefs = (d && d.prefs) || null; } catch (e) { remote = {}; } }
   }
-  const mine = syncLocal(), merged = Object.assign({}, remote);
-  let push = !syncFile, pulled = 0;
+  const mine = await syncLocal(), merged = Object.assign({}, remote);
+  let push = !syncFile, pulled = 0, bmPulled = 0, curBmChanged = false;
   for (const k in mine) {
     if (mine[k].lastRead && (!remote[k] || mine[k].lastRead > remote[k].lastRead + 1000)) {
       if (!remote[k] || Math.abs(mine[k].pos - remote[k].pos) > 0.001 || mine[k].finished !== remote[k].finished) { merged[k] = mine[k]; push = true; }
@@ -2048,15 +2059,81 @@ async function syncRun(interactive) {
     lsSet('pos_' + b.id, { pos: b.pos, t: rm.lastRead });
     await DB.put('books', b); pulled++;
   }
+  /* yer imleri + vurgular: kitap başına en yeni değişiklik kazanır */
+  for (const k in mine) {
+    const m = mine[k], rm = remote[k], mt = m.bmT || 0, rt = (rm && rm.bmT) || 0;
+    if (mt > rt + 1000) { merged[k] = Object.assign({}, merged[k] || {}, m, { pos: (merged[k] && merged[k].pos != null && merged[k].lastRead > m.lastRead) ? merged[k].pos : m.pos, lastRead: Math.max(m.lastRead || 0, (merged[k] && merged[k].lastRead) || 0) }); push = true; }
+    else if (rt > mt + 1000 && Array.isArray(rm.bm)) {
+      const b = S.books.find(x => !x.deletedAt && syncKey(x) === k);
+      if (!b) continue;
+      bmQuiet = true;
+      try {
+        for (const o of await DB.byBook('bookmarks', b.id)) await DB.del('bookmarks', o.id);
+        for (const o of rm.bm) await DB.put('bookmarks', { bookId: b.id, page: o.page, date: o.date, hl: Array.isArray(o.hl) ? o.hl : [] });
+      } finally { bmQuiet = false; }
+      lsSet('bmT_' + b.id, rt); bmPulled++;
+      if (S.cur && S.cur.id === b.id) curBmChanged = true;
+    }
+  }
+  /* kitap bilgisi (PDF'in Drive adresi, başlık) eksikse tamamla */
+  for (const k in merged) { if (mine[k] && merged[k] && !merged[k].driveId && mine[k].driveId) { merged[k].driveId = mine[k].driveId; push = true; } if (mine[k] && merged[k] && !merged[k].name) { Object.assign(merged[k], { name: mine[k].name, title: mine[k].title, size: mine[k].size }); push = true; } }
+  /* ayarlar (tema, ekranı açık tut, sesler...): en yeni değişiklik kazanır */
+  const snap = JSON.stringify(prefsNow());
+  if (snap !== lsGet('prefsSnap', '')) { lsSet('prefsSnap', snap); lsSet('prefsT', Date.now()); }
+  const pT = lsGet('prefsT', 0);
+  let outPrefs = remotePrefs;
+  if (remotePrefs && (remotePrefs.t || 0) > pT + 1000) {
+    for (const k of SYNC_PREFS) if (remotePrefs.v && remotePrefs.v[k] !== undefined && remotePrefs.v[k] !== null) lsSet(k, remotePrefs.v[k]);
+    lsSet('prefsSnap', JSON.stringify(prefsNow())); lsSet('prefsT', remotePrefs.t); applyTheme();
+  } else if (!remotePrefs || pT > (remotePrefs.t || 0) + 1000) { outPrefs = { v: prefsNow(), t: pT || Date.now() }; push = true; }
   if (push) {
     const res = await driveUpload(tok, { name: 'okuyucu-konum.json', parent: folder, id: syncFile, mime: 'application/json',
-      blob: new Blob([JSON.stringify({ app: 'kitap-okuyucu-konum', updated: Date.now(), books: merged })], { type: 'application/json' }) });
+      blob: new Blob([JSON.stringify({ app: 'kitap-okuyucu-konum', updated: Date.now(), books: merged, prefs: outPrefs })], { type: 'application/json' }) });
     syncFile = res.id; syncLastPush = Date.now();
   }
+  if (curBmChanged) { S.bookmarks = await DB.byBook('bookmarks', S.cur.id); updateUI(); }
   if (pulled && !S.cur && !$('#libView').hidden) renderLibrary();
   syncNeedTap = false;
-  syncStatus('Son eşitleme: ' + fmtNow(Date.now()) + (pulled ? ' · ' + pulled + ' kitabın konumu güncellendi' : ''));
+  if (!S.cur && !TOUR.active) syncOffers(remote, tok).catch(e => console.warn('offers', e));
+  syncStatus('Son eşitleme: ' + fmtNow(Date.now()) + (pulled ? ' · ' + pulled + ' kitabın konumu güncellendi' : '') + (bmPulled ? ' · ' + bmPulled + ' kitabın yer imi/vurgusu güncellendi' : ''));
   return pulled;
+}
+/* başka cihazdaki yeni kitapları indirmeyi öner; bu cihazdaki yüklenmemiş kitapları yüklemeyi öner (günde en fazla bir kez, Wi-Fi sorulur) */
+let offerBusy = false;
+async function downloadBooks(tok, list, label) {
+  let got = 0, fail = 0;
+  for (let i = 0; i < list.length; i++) {
+    const bb = list[i];
+    loading((label || 'Kitap indiriliyor ') + (i + 1) + '/' + list.length + ' · ' + (bb.title || bb.name));
+    try {
+      const r = await fetch(DAPI + '/' + bb.driveId + '?alt=media', { headers: DAUTH(tok) });
+      if (!r.ok) throw new Error('indirme ' + r.status);
+      await addFiles([new File([await r.blob()], bb.name + '.pdf', { type: 'application/pdf' })]);
+      got++;
+    } catch (e) { fail++; console.error(e); }
+  }
+  loading('');
+  return { got, fail };
+}
+async function syncOffers(remote, tok) {
+  if (offerBusy) return; offerBusy = true;
+  try {
+    const day = dayKey();
+    const miss = [];
+    for (const k in remote) { const rm = remote[k]; if (rm && rm.driveId && rm.name && !S.books.find(x => syncKey(x) === k)) miss.push(rm); }
+    if (miss.length && lsGet('dlAskDay', '') !== day) {
+      lsSet('dlAskDay', day);
+      const r = await modal({ title: 'Başka cihazındaki kitaplar', text: 'Diğer cihazında ' + miss.length + ' kitap var, burada yok. İndirelim mi? Dosyalar büyük olabilir, Wi-Fi\'de misin?', buttons: [{ id: 'y', label: 'İndir', primary: true }, { id: 'n', label: 'Şimdi değil' }] });
+      if (r.id === 'y') { const t = await driveToken(true); const x = await downloadBooks(t, miss); renderLibrary(); await syncNow(false); toast(x.got + ' kitap indirildi' + (x.fail ? ', ' + x.fail + ' indirilemedi' : ''), 2500); }
+      return;
+    }
+    const pend = S.books.filter(b => !b.deletedAt && !b.driveId);
+    if (pend.length && lsGet('upAskDay', '') !== day) {
+      lsSet('upAskDay', day);
+      const r = await modal({ title: 'Diğer cihazlarında da görünsün mü?', text: pend.length + ' kitabın PDF\'i Drive\'a yüklenirse telefon ve bilgisayarda da açılır. Wi-Fi\'de misin?', buttons: [{ id: 'y', label: 'Yükle', primary: true }, { id: 'n', label: 'Şimdi değil' }] });
+      if (r.id === 'y') { await driveBackupUI(true); await syncNow(false); }
+    }
+  } finally { offerBusy = false; }
 }
 /* tek seferde bir eşitleme; çalışırken yeni istek gelirse bitince bir kez daha */
 async function syncNow(interactive) {
