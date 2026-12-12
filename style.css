@@ -378,3 +378,6 @@ svg[hidden]{display:none}
   .gquote .gq{font-size:19px}
   #plantTop{width:min(60vw,900px)}
 }
+
+/* pil tasarrufu: sonsuz animasyonlar (gül sallanması vb.) tek turda durur */
+html[data-lp] :not(.spinner){animation-iteration-count:1 !important}
