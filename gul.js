@@ -1,283 +1,69 @@
 'use strict';
-/* Okuma arkadaşı: suluboya gül (görsel ve animasyon).
-   Durumu yalnızca window.okuyucuGul.getState() -> { buyume: 0..1, soluk: 0..1 } verir.
-   Harici kütüphane yok: her şey SVG + CSS. */
+/* Okuma arkadaşı: gül fidanı (görsel ve animasyon).
+   Durumu yalnızca window.okuyucuGul.getState() -> { buyume: 0..1, soluk: 0..1, tasma: 0..sınırsız, dk } verir.
+   Çizim (saksı, 6 büyüme aşaması, solgun hal, sarmaşık) tek SVG; aşamalar arası yumuşak çapraz solma,
+   sallanma yalnızca CSS transform ile (ağır değil). Harici kütüphane yok. */
 (function () {
   const VW = 390, VH = 720, CARD_Y = 150, CARD_H = 230;
-  const BX = 112, BY = 316;                       // saksı üstü (toprak seviyesi)
+  const GX = 112, GS = .58, GB = CARD_Y + CARD_H + 2;   // çizimin saksı merkezi (x), ölçeği, saksı tabanı (y)
   const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
   const lerp = (a, b, t) => a + (b - a) * t;
   const f = n => Math.round(n * 10) / 10;
   const f2 = n => Math.round(n * 100) / 100;
   const smooth = t => t * t * (3 - 2 * t);
   function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-  const hex = c => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
-  const mix = (a, b, t) => { const x = hex(a), y = hex(b); return 'rgb(' + x.map((v, i) => Math.round(lerp(v, y[i], t))).join(',') + ')'; };
-  const palette = wk => ({
-    l1: mix('#c3e3a3', '#ddd09a', wk), l2: mix('#74b068', '#b9a45c', wk), l3: mix('#2c6b43', '#76622f', wk),
-    s1: mix('#82a863', '#a8985f', wk), s2: mix('#3f6338', '#6d5c35', wk),
-    r1: mix('#ffe3ea', '#dcc6ca', wk), r2: mix('#ff8dab', '#bb929c', wk), r3: mix('#bf1f4b', '#715059', wk)
-  });
-  let CUR = { P: palette(0), U: '' };
   let XT = 0;                                      // taşma: tam büyüme sonrası sınırsız ek büyüme
 
-  /* ---------- geometri ---------- */
-  const bez = (p0, p1, p2, p3, t) => { const u = 1 - t; return [u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0], u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1]]; };
-  const SP = [[BX, BY], [BX - 14, BY - 92], [BX + 34, BY - 172], [BX - 4, BY - 262]];
-  const stemPt = (t, wk) => { const p = bez(SP[0], SP[1], SP[2], SP[3], t); return [p[0] + wk * 58 * t * t, p[1] + wk * 54 * t * t * t]; };
-  const stemAng = (t, wk) => { const a = stemPt(Math.max(0, t - .02), wk), b = stemPt(Math.min(1, t + .02), wk); return Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI; };
-  function droop(a, wk, side) {
-    let d = 90 - a; while (d > 180) d -= 360; while (d < -180) d += 360;
-    if (Math.abs(d) > 165) d = 180 * side;
-    return a + d * .5 * wk;
-  }
-  function crSample(pts, per) {
-    const out = [];
-    for (let i = 0; i < pts.length - 1; i++) {
-      const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
-      for (let k = 0; k < per; k++) {
-        const t = k / per, t2 = t * t, t3 = t2 * t;
-        out.push([0, 1].map(c => 0.5 * ((2 * p1[c]) + (-p0[c] + p2[c]) * t + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t2 + (-p0[c] + 3 * p1[c] - 3 * p2[c] + p3[c]) * t3)));
-      }
-    }
-    out.push(pts[pts.length - 1]);
-    return out;
-  }
+  /* ---------- çizim (viewBox 0 0 400 500) ---------- */
+  const ART = `<defs><linearGradient id="potBody" x1="115" y1="360" x2="285" y2="465" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#e08a5c"/><stop offset="48%" stop-color="#c8693f"/><stop offset="100%" stop-color="#964624"/></linearGradient><linearGradient id="potRim" x1="105" y1="336" x2="295" y2="364" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#eb9c71"/><stop offset="55%" stop-color="#c8693f"/><stop offset="100%" stop-color="#9c4a27"/></linearGradient><radialGradient id="soilGrad" cx="45%" cy="40%" r="60%"><stop offset="0%" stop-color="#5e4332"/><stop offset="65%" stop-color="#4a3426"/><stop offset="100%" stop-color="#332218"/></radialGradient><linearGradient id="stemGrad" x1="185" y1="150" x2="215" y2="345" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#3e8e4f"/><stop offset="55%" stop-color="#2d6a3b"/><stop offset="100%" stop-color="#47412b"/></linearGradient><linearGradient id="leafLight" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#6cc27a"/><stop offset="55%" stop-color="#3e8e4f"/><stop offset="100%" stop-color="#2d6a3b"/></linearGradient><linearGradient id="leafDark" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#3e8e4f"/><stop offset="100%" stop-color="#2d6a3b"/></linearGradient><linearGradient id="leafWilt" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#c7b25a"/><stop offset="60%" stop-color="#99873d"/><stop offset="100%" stop-color="#695e2a"/></linearGradient><linearGradient id="roseOuter" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#d6336c"/><stop offset="100%" stop-color="#a61e4d"/></linearGradient><linearGradient id="roseMid" x1="15%" y1="0%" x2="85%" y2="100%"><stop offset="0%" stop-color="#ff6b9a"/><stop offset="100%" stop-color="#d6336c"/></linearGradient><radialGradient id="roseHeart" cx="45%" cy="35%" r="65%"><stop offset="0%" stop-color="#ff99bb"/><stop offset="55%" stop-color="#ff6b9a"/><stop offset="100%" stop-color="#d6336c"/></radialGradient><linearGradient id="roseWilt" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#b35977"/><stop offset="100%" stop-color="#782f48"/></linearGradient><radialGradient id="dewGrad" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="45%" stop-color="#ffd1e0" stop-opacity="0.55"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0.1"/></radialGradient></defs><g id="saksi"><ellipse class="gshadow" cx="200" cy="468" rx="76" ry="11" fill="#0d0d0f"/><path d="M 118 358 L 282 358 L 266 452 Q 264 466 248 466 L 152 466 Q 136 466 134 452 Z" fill="url(#potBody)"/><path d="M 134 368 L 146 452 Q 147 458 153 458 L 160 458 L 149 368 Z" fill="#f2ad85" opacity="0.26"/><path d="M 118 358 L 282 358 L 280 368 Q 200 374 120 368 Z" fill="#703016" opacity="0.35"/><rect x="106" y="334" width="188" height="28" rx="12" fill="url(#potRim)"/><ellipse cx="200" cy="342" rx="84" ry="13" fill="url(#soilGrad)"/><path d="M 130 344 Q 200 329 270 344 Q 200 353 130 344 Z" fill="#4a3426"/><ellipse cx="168" cy="342" rx="9" ry="2.6" fill="#362419"/><ellipse cx="232" cy="344" rx="11" ry="2.8" fill="#5e4332"/><ellipse cx="196" cy="346" rx="7" ry="2" fill="#362419"/><path d="M 114 349 Q 200 362 286 349 Q 286 361 275 362 L 125 362 Q 114 361 114 349 Z" fill="url(#potRim)"/><path d="M 122 353 Q 158 358 186 357" stroke="#f5b895" stroke-width="2" stroke-linecap="round" opacity="0.4"/></g><g id="asama-1" class="gst"><path d="M 192 343 Q 200 336 208 343" fill="#38251a"/><path d="M 200 342 Q 198 326 201 312" stroke="url(#stemGrad)" stroke-width="3.2" stroke-linecap="round"/><g class="yaprak"><path d="M 201 314 Q 186 306 181 313 Q 186 322 201 316 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 200 315 Q 191 312 185 313" stroke="#9be3a6" stroke-width="0.8" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 201 312 Q 214 301 221 307 Q 217 317 201 314 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 202 313 Q 210 308 216 308" stroke="#9be3a6" stroke-width="0.8" stroke-linecap="round" opacity="0.7"/></g></g><g id="asama-2" class="gst"><path d="M 200 342 C 197 315, 204 285, 198 258" stroke="url(#stemGrad)" stroke-width="4" stroke-linecap="round"/><path d="M 201 298 L 207 294 L 201 292 Z" fill="#4f402d"/><g class="yaprak"><path d="M 199 306 C 186 298, 173 299, 163 292 C 168 304, 177 314, 199 308 Z" fill="url(#leafDark)" stroke="#6cc27a" stroke-width="0.6"/><path d="M 198 306 Q 181 302 169 296" stroke="#6cc27a" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/></g><g class="yaprak"><path d="M 201 294 C 214 285, 227 286, 236 279 C 232 292, 222 301, 201 296 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 202 294 Q 218 289 230 283" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 199 266 C 183 253, 171 255, 160 245 C 165 260, 176 271, 199 268 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 198 266 Q 180 258 167 250" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 198 260 C 211 245, 225 244, 234 235 C 231 250, 219 261, 198 262 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 199 260 Q 215 251 228 241" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g></g><g id="asama-3" class="gst"><path d="M 200 342 C 195 298, 208 245, 199 178" stroke="url(#stemGrad)" stroke-width="4.8" stroke-linecap="round"/><path d="M 200 282 C 186 268, 176 260, 166 248" stroke="url(#stemGrad)" stroke-width="2.6" stroke-linecap="round"/><path d="M 203 246 C 218 232, 228 225, 240 214" stroke="url(#stemGrad)" stroke-width="2.5" stroke-linecap="round"/><path d="M 198 310 L 191 307 L 198 304 Z M 204 266 L 211 262 L 204 259 Z M 200 216 L 193 213 L 200 210 Z" fill="#4f402d"/><g class="yaprak"><path d="M 198 302 C 186 293, 178 296, 170 289 C 164 292, 158 289, 154 287 C 160 300, 170 309, 184 308 C 190 309, 195 306, 198 304 Z" fill="url(#leafDark)" stroke="#6cc27a" stroke-width="0.6"/><path d="M 197 302 Q 176 297 160 290" stroke="#6cc27a" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/></g><g class="yaprak"><path d="M 167 249 C 155 241, 145 243, 134 236 C 140 250, 151 259, 167 251 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 166 249 Q 150 245 140 240" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 176 258 C 170 243, 165 234, 158 224 C 173 227, 183 238, 178 258 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 176 256 Q 170 241 163 230" stroke="#9be3a6" stroke-width="0.8" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 203 274 C 217 264, 227 265, 240 257 C 236 271, 225 282, 203 277 Z" fill="url(#leafDark)" stroke="#6cc27a" stroke-width="0.6"/><path d="M 204 275 Q 221 269 233 262" stroke="#6cc27a" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/></g><g class="yaprak"><path d="M 239 215 C 251 205, 261 206, 272 199 C 268 214, 256 223, 239 217 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 240 215 Q 256 210 266 203" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 201 204 C 185 192, 175 194, 162 184 C 167 200, 179 211, 201 207 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 200 205 Q 182 197 169 189" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 199 182 C 209 166, 220 163, 229 154 C 228 170, 217 182, 199 185 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 200 182 Q 214 170 224 160" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g></g><g id="asama-4" class="gst"><path d="M 200 342 C 194 295, 209 235, 200 156" stroke="url(#stemGrad)" stroke-width="5" stroke-linecap="round"/><path d="M 199 276 C 184 262, 174 256, 164 244" stroke="url(#stemGrad)" stroke-width="2.6" stroke-linecap="round"/><path d="M 204 236 C 219 224, 229 218, 240 207" stroke="url(#stemGrad)" stroke-width="2.5" stroke-linecap="round"/><path d="M 197 308 L 190 305 L 197 301 Z M 205 262 L 212 258 L 205 254 Z M 201 205 L 194 202 L 201 198 Z" fill="#4f402d"/><g class="yaprak"><path d="M 198 298 C 183 288, 171 290, 158 282 C 164 297, 177 307, 198 301 Z" fill="url(#leafDark)" stroke="#6cc27a" stroke-width="0.6"/><path d="M 197 299 Q 177 293 164 286" stroke="#6cc27a" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/></g><g class="yaprak"><path d="M 165 245 C 150 236, 140 238, 128 231 C 134 246, 147 256, 165 247 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 164 245 Q 146 240 135 235" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 204 270 C 219 259, 231 261, 244 252 C 240 267, 227 278, 204 273 Z" fill="url(#leafDark)" stroke="#6cc27a" stroke-width="0.6"/><path d="M 205 271 Q 223 265 237 257" stroke="#6cc27a" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/></g><g class="yaprak"><path d="M 239 208 C 253 197, 264 198, 275 190 C 271 206, 258 216, 239 211 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 240 209 Q 257 202 269 195" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 201 198 C 185 186, 174 188, 162 179 C 167 195, 180 205, 201 201 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 200 199 Q 182 191 169 184" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g><g class="cicek"><path d="M 192 154 Q 200 164 208 154 Q 204 146 196 146 Z" fill="#2d6a3b"/><path d="M 190 148 C 184 128, 193 110, 200 105 C 208 111, 217 128, 210 148 Z" fill="url(#roseOuter)"/><path d="M 194 148 C 191 130, 197 115, 202 108 C 210 116, 214 132, 207 148 Z" fill="url(#roseMid)"/><path d="M 197 122 Q 202 114 205 123" stroke="#ff99bb" stroke-width="1.3" stroke-linecap="round"/><path d="M 193 153 C 183 142, 181 127, 185 117 C 188 128, 191 139, 197 149 Z" fill="url(#leafLight)"/><path d="M 207 153 C 217 141, 219 126, 214 116 C 212 128, 209 139, 203 149 Z" fill="url(#leafDark)"/><path d="M 200 155 C 197 142, 199 130, 201 122 C 203 132, 204 143, 202 155 Z" fill="#6cc27a"/></g></g><g id="asama-5" class="gst"><path d="M 200 342 C 194 294, 210 232, 200 150" stroke="url(#stemGrad)" stroke-width="5.2" stroke-linecap="round"/><path d="M 199 278 C 182 264, 172 256, 160 242" stroke="url(#stemGrad)" stroke-width="2.7" stroke-linecap="round"/><path d="M 204 234 C 221 220, 232 214, 244 202" stroke="url(#stemGrad)" stroke-width="2.6" stroke-linecap="round"/><path d="M 197 308 L 190 305 L 197 301 Z M 205 262 L 212 258 L 205 254 Z M 202 198 L 195 194 L 202 190 Z" fill="#4f402d"/><g class="yaprak"><path d="M 198 298 C 183 288, 170 291, 156 282 C 162 298, 176 308, 198 302 Z" fill="url(#leafDark)" stroke="#6cc27a" stroke-width="0.6"/><path d="M 197 299 Q 176 293 163 286" stroke="#6cc27a" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/></g><g class="yaprak"><path d="M 162 244 C 146 234, 136 237, 123 229 C 130 245, 143 255, 162 247 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 161 244 Q 142 239 130 233" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 173 254 C 166 238, 161 228, 154 218 C 170 222, 180 234, 175 254 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 173 252 Q 166 236 159 224" stroke="#9be3a6" stroke-width="0.8" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 204 268 C 220 257, 232 259, 246 250 C 242 266, 228 277, 204 271 Z" fill="url(#leafDark)" stroke="#6cc27a" stroke-width="0.6"/><path d="M 205 269 Q 224 263 239 255" stroke="#6cc27a" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/></g><g class="yaprak"><path d="M 242 204 C 257 193, 268 194, 280 186 C 276 202, 262 213, 242 207 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 243 205 Q 261 198 274 191" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 201 196 C 184 183, 173 185, 160 176 C 166 193, 179 204, 201 199 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 200 197 Q 181 188 167 181" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.7"/></g><g class="cicek"><path d="M 188 148 Q 172 146 168 136 Q 181 138 194 146 Z" fill="url(#leafDark)"/><path d="M 212 148 Q 228 146 232 136 Q 219 138 206 146 Z" fill="url(#leafLight)"/><path d="M 192 146 C 168 138, 164 111, 179 101 C 189 104, 198 122, 198 146 Z" fill="url(#roseOuter)"/><path d="M 208 146 C 232 138, 236 111, 221 101 C 211 104, 202 122, 202 146 Z" fill="url(#roseOuter)"/><path d="M 184 144 C 175 124, 185 96, 200 94 C 215 96, 225 124, 216 144 Z" fill="url(#roseMid)"/><path d="M 182 142 C 184 121, 196 115, 212 122 C 218 130, 212 146, 198 148 C 188 148, 183 146, 182 142 Z" fill="url(#roseOuter)" opacity="0.85"/><path d="M 190 120 C 190 106, 210 104, 211 119 C 212 130, 195 132, 194 122 C 194 115, 204 114, 204 120" fill="url(#roseHeart)" stroke="#a61e4d" stroke-width="1.2" stroke-linecap="round"/><path d="M 196 113 Q 202 109 207 114" stroke="#ffb3cc" stroke-width="1.1" stroke-linecap="round" opacity="0.8"/></g></g><g id="asama-6" class="gst"><path d="M 200 342 C 193 292, 211 232, 200 148" stroke="url(#stemGrad)" stroke-width="5.4" stroke-linecap="round"/><path d="M 199 278 C 181 264, 170 256, 158 240" stroke="url(#stemGrad)" stroke-width="2.8" stroke-linecap="round"/><path d="M 204 234 C 222 220, 234 214, 247 200" stroke="url(#stemGrad)" stroke-width="2.7" stroke-linecap="round"/><path d="M 201 198 C 188 188, 179 183, 170 175" stroke="url(#stemGrad)" stroke-width="2.2" stroke-linecap="round"/><path d="M 197 312 L 190 308 L 197 304 Z M 205 266 L 213 262 L 205 258 Z M 202 214 L 195 210 L 202 206 Z M 202 178 L 209 174 L 202 171 Z" fill="#4f402d"/><g class="yaprak"><path d="M 198 300 C 186 290, 177 293, 169 286 C 163 289, 158 286, 153 284 C 159 299, 171 309, 184 307 C 190 308, 195 305, 198 303 Z" fill="url(#leafDark)" stroke="#6cc27a" stroke-width="0.6"/><path d="M 197 300 Q 175 295 160 288" stroke="#6cc27a" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/></g><g class="yaprak"><path d="M 160 242 C 148 232, 139 235, 131 229 C 125 231, 121 229, 117 227 C 123 243, 136 254, 150 250 C 155 250, 158 247, 160 245 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 159 242 Q 138 237 124 231" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.75"/></g><g class="yaprak"><path d="M 171 252 C 164 236, 160 227, 152 216 C 169 221, 179 233, 174 252 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 171 250 Q 165 235 158 222" stroke="#9be3a6" stroke-width="0.8" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 204 272 C 217 261, 227 263, 236 256 C 242 258, 246 254, 250 252 C 245 268, 232 279, 218 276 C 212 277, 207 275, 204 274 Z" fill="url(#leafDark)" stroke="#6cc27a" stroke-width="0.6"/><path d="M 205 272 Q 227 265 242 257" stroke="#6cc27a" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/></g><g class="yaprak"><path d="M 245 202 C 258 190, 268 192, 277 185 C 282 187, 286 184, 289 182 C 284 199, 271 211, 256 208 C 251 208, 247 205, 245 204 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 246 202 Q 267 195 282 187" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.75"/><ellipse cx="268" cy="197" rx="3.4" ry="2.5" fill="url(#dewGrad)"/><circle cx="266.8" cy="196.2" r="0.9" fill="#ffffff" opacity="0.9"/></g><g class="yaprak"><path d="M 232 214 C 238 197, 243 188, 251 178 C 234 182, 224 195, 229 214 Z" fill="url(#leafDark)" stroke="#6cc27a" stroke-width="0.6"/><path d="M 232 212 Q 238 197 245 184" stroke="#6cc27a" stroke-width="0.8" stroke-linecap="round" opacity="0.7"/></g><g class="yaprak"><path d="M 171 176 C 158 166, 148 168, 138 161 C 143 177, 155 187, 171 179 Z" fill="url(#leafLight)" stroke="#82d68f" stroke-width="0.6"/><path d="M 170 176 Q 154 171 144 166" stroke="#9be3a6" stroke-width="0.9" stroke-linecap="round" opacity="0.75"/></g><g class="cicek"><path d="M 186 146 Q 167 151 160 142 Q 175 139 190 143 Z" fill="url(#leafDark)"/><path d="M 214 146 Q 233 151 240 142 Q 225 139 210 143 Z" fill="url(#leafLight)"/><path d="M 200 142 C 166 150, 145 128, 153 103 C 160 85, 183 84, 196 102 Z" fill="url(#roseOuter)"/><path d="M 200 142 C 234 150, 255 128, 247 103 C 240 85, 217 84, 204 102 Z" fill="url(#roseOuter)"/><path d="M 174 96 C 176 74, 224 74, 226 96 C 228 118, 172 118, 174 96 Z" fill="url(#roseOuter)"/><path d="M 164 134 C 176 156, 224 156, 236 134 C 222 122, 178 122, 164 134 Z" fill="#a61e4d"/><path d="M 163 114 C 159 92, 184 82, 201 94 C 206 112, 186 136, 163 114 Z" fill="url(#roseMid)" stroke="#a61e4d" stroke-width="0.9"/><path d="M 237 114 C 241 92, 216 82, 199 94 C 194 112, 214 136, 237 114 Z" fill="url(#roseMid)" stroke="#a61e4d" stroke-width="0.9"/><path d="M 172 132 C 180 148, 220 148, 228 132 C 232 118, 214 112, 200 116 C 186 112, 168 118, 172 132 Z" fill="url(#roseMid)" stroke="#a61e4d" stroke-width="0.9"/><path d="M 176 110 C 178 90, 222 90, 224 110 C 225 128, 175 128, 176 110 Z" fill="url(#roseOuter)"/><path d="M 179 114 C 181 97, 208 92, 218 106 C 224 118, 210 134, 194 132 C 182 130, 178 122, 179 114 Z" fill="url(#roseMid)" stroke="#a61e4d" stroke-width="0.9"/><path d="M 186 112 C 187 98, 214 98, 214 112 C 214 125, 186 125, 186 112 Z" fill="url(#roseHeart)" stroke="#a61e4d" stroke-width="1"/><path d="M 189 116 C 194 124, 212 122, 212 111 C 212 103, 199 100, 193 106" stroke="#a61e4d" stroke-width="1.2" stroke-linecap="round"/><path d="M 195 110 C 195 104, 206 104, 206 111 C 206 117, 196 117, 196 112 C 196 109, 202 108, 202 111" stroke="#a61e4d" stroke-width="1.2" stroke-linecap="round"/><path d="M 164 102 Q 174 88 190 91 M 235 103 Q 225 89 211 92 M 184 136 Q 200 142 216 136" stroke="#ff99bb" stroke-width="1.1" stroke-linecap="round" opacity="0.65"/><ellipse cx="222" cy="126" rx="3.8" ry="2.9" fill="url(#dewGrad)"/><circle cx="220.8" cy="125" r="1" fill="#ffffff" opacity="0.95"/></g></g><g id="solgun" class="gst"><path d="M 200 342 C 198 296, 205 245, 224 210 C 236 188, 250 185, 258 202" stroke="#615838" stroke-width="4.8" stroke-linecap="round"/><path d="M 205 270 C 188 266, 176 270, 166 280" stroke="#615838" stroke-width="2.4" stroke-linecap="round"/><g class="yaprak"><path d="M 199 304 C 183 302, 171 312, 162 325 C 175 322, 188 317, 199 308 Z" fill="url(#leafWilt)" stroke="#bfb060" stroke-width="0.5"/><path d="M 198 306 Q 180 310 168 320" stroke="#d4c472" stroke-width="0.8" stroke-linecap="round" opacity="0.6"/></g><g class="yaprak"><path d="M 168 279 C 152 278, 142 290, 136 304 C 149 299, 160 293, 169 282 Z" fill="url(#leafWilt)" stroke="#bfb060" stroke-width="0.5"/><path d="M 167 281 Q 152 287 142 298" stroke="#d4c472" stroke-width="0.8" stroke-linecap="round" opacity="0.6"/></g><g class="yaprak"><path d="M 210 256 C 226 254, 238 264, 246 278 C 232 275, 220 269, 209 259 Z" fill="url(#leafWilt)" stroke="#bfb060" stroke-width="0.5"/><path d="M 211 258 Q 227 263 239 273" stroke="#d4c472" stroke-width="0.8" stroke-linecap="round" opacity="0.6"/></g><g class="yaprak"><path d="M 224 214 C 209 216, 198 228, 194 242 C 207 236, 218 229, 225 217 Z" fill="url(#leafWilt)" stroke="#bfb060" stroke-width="0.5"/></g><g class="cicek"><path d="M 254 198 Q 264 192 270 198 Q 262 204 256 204 Z" fill="#7d7236"/><path d="M 252 203 C 236 212, 238 238, 256 244 C 276 248, 286 226, 274 208 Z" fill="url(#roseWilt)"/><path d="M 244 218 C 238 232, 246 249, 258 248 C 254 236, 252 226, 256 216 Z" fill="#8f3c58"/><path d="M 272 212 C 282 224, 280 244, 268 248 C 268 236, 268 225, 264 216 Z" fill="#8f3c58"/><path d="M 252 214 C 252 226, 268 228, 270 218 C 271 210, 256 208, 252 214 Z" fill="#a8526f" stroke="#6b283f" stroke-width="0.9"/></g></g><g id="sarmasik"><g class="yaprak"><path d="M 134 344 C 118 342, 106 356, 108 380 C 110 404, 96 420, 105 446" stroke="#2d6a3b" stroke-width="2.6" stroke-linecap="round"/><path d="M 110 364 C 98 360, 91 367, 94 377 C 102 376, 109 371, 110 364 Z" fill="url(#leafLight)"/><path d="M 108 386 C 120 384, 126 392, 121 401 C 113 399, 107 393, 108 386 Z" fill="url(#leafDark)"/><path d="M 102 412 C 90 411, 85 419, 90 428 C 98 426, 103 419, 102 412 Z" fill="url(#leafLight)"/><path d="M 104 434 C 113 434, 117 441, 112 448 C 106 446, 103 440, 104 434 Z" fill="url(#leafLight)"/></g><g class="yaprak"><path d="M 266 344 C 282 343, 294 358, 290 382 C 286 404, 298 418, 288 438" stroke="#2d6a3b" stroke-width="2.2" stroke-linecap="round"/><path d="M 288 364 C 299 361, 306 368, 302 378 C 294 376, 288 371, 288 364 Z" fill="url(#leafLight)"/><path d="M 289 388 C 277 387, 272 395, 277 404 C 285 402, 290 395, 289 388 Z" fill="url(#leafDark)"/><path d="M 292 414 C 303 414, 307 422, 301 430 C 294 428, 290 421, 292 414 Z" fill="url(#leafLight)"/></g></g>`;
+  const STAGE_AT = [0, .1, .26, .42, .58, .76];    // aşama 1..6 başlangıç eşikleri (STAGES etiketleriyle aynı)
+  const FADE = .03;                                // aşama geçişi: eşiğin ±FADE kadar yanında çapraz solma
+  const ROSES = [[200, 110, 36, 1]];               // dokununca taç yaprağı düşecek yer (çizim koordinatı)
 
-  /* ---------- suluboya parçalar ---------- */
-  function defs() {
-    const P = CUR.P, U = CUR.U;
-    return '<defs>' +
-      `<radialGradient id="gl${U}" cx=".42" cy=".5" r=".7"><stop offset="0" stop-color="${P.l1}"/><stop offset=".55" stop-color="${P.l2}"/><stop offset="1" stop-color="${P.l3}"/></radialGradient>` +
-      `<radialGradient id="rg${U}" cx=".5" cy=".62" r=".72"><stop offset="0" stop-color="${P.r1}"/><stop offset=".55" stop-color="${P.r2}"/><stop offset="1" stop-color="${P.r3}"/></radialGradient>` +
-      `<linearGradient id="sg${U}" x1="0" x2="1"><stop offset="0" stop-color="${P.s1}"/><stop offset="1" stop-color="${P.s2}"/></linearGradient>` +
-      `<linearGradient id="pg${U}" x1="0" x2="1"><stop offset="0" stop-color="#f0a77a"/><stop offset=".5" stop-color="#d27a4c"/><stop offset="1" stop-color="#a24f2d"/></linearGradient>` +
-      '</defs>';
-  }
-  function leaflet(id, len, wid) {
-    const P = CUR.P, U = CUR.U, R = rng(id), j = () => 1 + (R() - .5) * .18;
-    const a = wid * j(), b = wid * j(), c = wid * j(), d = wid * j();
-    const dd = `M0,0C${f(len * .2)},${f(-a * 1.15)} ${f(len * .62)},${f(-b * 1.05)} ${f(len)},0C${f(len * .62)},${f(c * 1.05)} ${f(len * .2)},${f(d * 1.15)} 0,0Z`;
-    const hi = `M${f(len * .08)},0C${f(len * .3)},${f(-a * .55)} ${f(len * .6)},${f(-b * .45)} ${f(len * .82)},0C${f(len * .6)},${f(c * .4)} ${f(len * .3)},${f(d * .5)} ${f(len * .08)},0Z`;
-    let s = `<path d="${dd}" fill="url(#gl${U})"/>` +
-      `<path d="${hi}" fill="${P.l1}" opacity=".4" transform="translate(${f(len * .03)} ${f((R() - .5) * 1.6)})"/>` +
-      `<path d="${dd}" fill="none" stroke="${P.l3}" stroke-opacity=".5" stroke-width=".9" transform="translate(.6 .5)"/>` +
-      `<path d="M0,0Q${f(len * .5)},${f((R() - .5) * 2)} ${f(len * .92)},0" stroke="${P.l1}" stroke-opacity=".75" stroke-width=".7" fill="none"/>`;
-    for (let i = 0; i < 3; i++) s += `<circle cx="${f(len * (.2 + R() * .6))}" cy="${f((R() - .5) * wid * 1.1)}" r="${f2(.5 + R() * .9)}" fill="${P.l3}" opacity=".13"/>`;
-    return s;
-  }
-  function cleaf(id, x, y, ang, size, sc, sway) {
-    if (sc <= .03) return '';
-    const P = CUR.P, R = rng(id * 31 + 7);
-    const inner = `<path d="M0,0L${f(size * .8)},0" stroke="${P.s2}" stroke-width="1.1" opacity=".8"/>` +
-      `<g transform="translate(${f(size * .78)} 0)">${leaflet(id + 1, size * .72, size * .3)}</g>` +
-      [1, -1].map((sd, i) => `<g transform="translate(${f(size * .32)} 0) rotate(${58 * sd})">${leaflet(id + 2 + i, size * .52, size * .22)}</g>` +
-        `<g transform="translate(${f(size * .56)} 0) rotate(${48 * sd})">${leaflet(id + 4 + i, size * .58, size * .24)}</g>`).join('');
-    const body = `<g transform="scale(${f2(sc)})">${inner}</g>`;
-    return `<g transform="translate(${f(x)} ${f(y)}) rotate(${f(ang)})">` + (sway ? `<g class="sw" style="animation-duration:${(5 + R() * 3).toFixed(1)}s;animation-delay:-${(R() * 6).toFixed(1)}s">${body}</g>` : body) + '</g>';
-  }
-  function blob(rx, ry, R) {
-    const j = () => 1 + (R() - .5) * .16, k = .56;
-    const a = rx * j(), b = ry * j(), c = rx * j(), d = ry * j();
-    return `M0,${f(-d)}C${f(k * a)},${f(-d)} ${f(a)},${f(-k * b)} ${f(a)},0C${f(a)},${f(k * b)} ${f(k * c)},${f(d)} 0,${f(d)}C${f(-k * c)},${f(d)} ${f(-c)},${f(k * b)} ${f(-c)},0C${f(-c)},${f(-k * b)} ${f(-k * a)},${f(-d)} 0,${f(-d)}Z`;
-  }
-  function petal(x, y, rx, ry, rot, R) {
-    const P = CUR.P, U = CUR.U, d = blob(rx, ry, R);
-    return `<g transform="translate(${f(x)} ${f(y)}) rotate(${f(rot)})"><path d="${d}" fill="url(#rg${U})"/>` +
-      `<path d="${d}" fill="none" stroke="${P.r3}" stroke-opacity=".42" stroke-width=".8"/>` +
-      `<path d="M${f(-rx * .5)},${f(-ry * .35)}Q0,${f(-ry * .8)} ${f(rx * .5)},${f(-ry * .3)}" stroke="#fff" stroke-opacity=".38" stroke-width="${f2(Math.max(.6, rx * .08))}" fill="none"/></g>`;
-  }
-  /* o: 0 tomurcuk … 1 tam açık */
-  function rose(id, x, y, r, o, wk, tilt, sway) {
-    const P = CUR.P, U = CUR.U, R = rng(id * 53 + 11);
-    let s = '';
-    const sepal = (rot, l) => `<g transform="translate(0 ${f(r * .55)}) rotate(${rot})">${leaflet(id + 90 + rot, l, l * .2)}</g>`;
-    // çanak yaprakları (altta)
-    let body = sepal(125, r * 1.0) + sepal(55, r * 1.0) + sepal(90, r * .9);
-    const ob = clampN(1 - o / .32, 0, 1);       // tomurcuk görünürlüğü
-    const oo = clampN(o / .22, 0, 1);            // açık gül görünürlüğü
-    if (ob > 0.01) {
-      const d = `M0,${f(r * .85)}C${f(-r * .85)},${f(r * .5)} ${f(-r * .7)},${f(-r * .9)} 0,${f(-r * 1.35)}C${f(r * .7)},${f(-r * .9)} ${f(r * .85)},${f(r * .5)} 0,${f(r * .85)}Z`;
-      body += `<g opacity="${f2(ob)}"><path d="${d}" fill="url(#rg${U})"/><path d="${d}" fill="none" stroke="${P.r3}" stroke-opacity=".45" stroke-width=".9"/>` +
-        `<path d="M${f(-r * .1)},${f(-r * 1.25)}C${f(r * .55)},${f(-r * .6)} ${f(r * .5)},${f(r * .3)} ${f(-r * .25)},${f(r * .7)}" stroke="${P.r3}" stroke-opacity=".5" fill="none" stroke-width=".8"/>` +
-        `<path d="M${f(-r * .45)},${f(-r * .3)}Q${f(-r * .3)},${f(-r * .9)} ${f(-r * .05)},${f(-r * 1.1)}" stroke="#fff" stroke-opacity=".4" fill="none" stroke-width="1.2"/></g>`;
-    }
-    if (oo > 0.01) {
-      const m = .45 + .55 * o;
-      let g = '';
-      for (let i = 0; i < 5; i++) { const k = i - 2; g += petal(k * r * .46 * m, -r * .05 + Math.abs(k) * r * .1 * o, r * (.5 + .25 * o), r * (.62 + .2 * o), k * (18 + 14 * o), R); }
-      for (let i = 0; i < 4; i++) { const k = i - 1.5; g += petal(k * r * .36 * m, r * .08 - Math.abs(k) * r * .02, r * .5, r * .58, k * 14, R); }
-      g += petal(-r * .28, r * .22, r * .5, r * .55, 14, R) + petal(r * .28, r * .22, r * .5, r * .55, -14, R) + petal(0, r * .32, r * .62, r * .45, 0, R);
-      g += `<path d="M${f(-r * .1)},${f(-r * .05)}C${f(r * .2)},${f(-r * .35)} ${f(r * .32)},${f(r * .05)} ${f(-r * .02)},${f(r * .12)}C${f(-r * .26)},${f(r * .17)} ${f(-r * .18)},${f(-r * .2)} ${f(r * .05)},${f(-r * .15)}" stroke="${P.r3}" stroke-opacity=".6" stroke-width=".9" fill="none"/>`;
-      body += `<g opacity="${f2(oo)}">${g}</g>`;
-    }
-    const inner = `<g transform="rotate(${f(tilt)})">${body}</g>`;
-    ROSES.push([x, y, r, o]);
-    return `<g transform="translate(${f(x)} ${f(y)})">` + (sway ? `<g class="sw" style="animation-duration:${(6 + R() * 2).toFixed(1)}s;animation-delay:-${(R() * 5).toFixed(1)}s">${inner}</g>` : inner) + '</g>';
-  }
-  let ROSES = [];
+  const stageW = (s, i) => {
+    const a = i === 0 ? 1 : smooth(clampN((s - (STAGE_AT[i] - FADE)) / (2 * FADE), 0, 1));
+    const b = i === 5 ? 1 : 1 - smooth(clampN((s - (STAGE_AT[i + 1] - FADE)) / (2 * FADE), 0, 1));
+    return a * b;
+  };
 
-  function vine(pts, frac, id, o) {
-    o = o || {};
-    const P = CUR.P, wk = o.wk || 0;
-    if (frac <= 0.01) return '';
-    const sm = crSample(pts, 10);
-    const cum = [0]; for (let i = 1; i < sm.length; i++) cum.push(cum[i - 1] + Math.hypot(sm[i][0] - sm[i - 1][0], sm[i][1] - sm[i - 1][1]));
-    const total = cum[cum.length - 1], take = total * frac;
-    const at = d => { let i = 1; while (i < cum.length - 1 && cum[i] < d) i++; const u = (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1); const a = sm[i - 1], b = sm[i]; return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI]; };
-    const sag = (p, d) => [p[0], p[1] + wk * 26 * (d / total), p[2]];
-    let path = '';
-    for (let d = 0; d <= take; d += 6) { const p = sag(at(d), d); path += (d ? 'L' : 'M') + f(p[0]) + ',' + f(p[1]); }
-    const tp = sag(at(take), take); path += 'L' + f(tp[0]) + ',' + f(tp[1]);
-    let s = `<path d="${path}" fill="none" stroke="${P.s2}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>` +
-      `<path d="${path}" fill="none" stroke="${P.s1}" stroke-width="1.1" stroke-opacity=".6" stroke-linecap="round" transform="translate(-.5 -.6)"/>`;
-    let k = 0;
-    for (let d = 26; d < take; d += o.gap || 40, k++) {
-      const p = sag(at(d), d), sd = k % 2 ? 1 : -1, sc = clampN((take - d) / 46, 0, 1) * (o.sc || 1);
-      const ang = droop(p[2] + sd * 55, wk, sd);
-      s += cleaf(id * 100 + k * 8, p[0], p[1], ang, 17 + (k % 3) * 2, smooth(sc), false);
-      if (k % 2 === 0 && sc > .5) { // diken
-        const th = p[2] - sd * 70; s += `<path d="M${f(p[0])},${f(p[1])}l${f(Math.cos(th * Math.PI / 180) * 5)},${f(Math.sin(th * Math.PI / 180) * 5)}l${f(Math.cos((th + 60) * Math.PI / 180) * 3)},${f(Math.sin((th + 60) * Math.PI / 180) * 3)}Z" fill="${P.s2}" opacity=".8"/>`; }
-    }
-    for (const rr of (o.roses || [])) {
-      const d = rr.u * total; if (d > take - 8) continue;
-      const p = sag(at(d), d), grow = clampN((take - d) / 30, 0, 1);
-      s += rose(id * 100 + 60 + Math.round(rr.u * 10), p[0], p[1] - rr.r * .4, rr.r * (.7 + .3 * grow), rr.o * grow, wk, wk * 40 + rr.t, false);
-    }
-    return s;
+  /* Sarmaşık: tasma arttıkça Gemini'nin iki dalına ek dallar eklenir (uzunluk ve sayı büyür, çizim sayısı sınırlı) */
+  const leafPath = (len, wd) => `M0,0C${f(len * .3)},${f(-wd)} ${f(len * .7)},${f(-wd)} ${f(len)},0C${f(len * .7)},${f(wd * .9)} ${f(len * .3)},${f(wd * .9)} 0,0Z`;
+  function bud(x, y, r, o) {
+    return `<g opacity="${f2(o)}" transform="translate(${f(x)} ${f(y)})"><circle r="${f(r)}" fill="url(#roseOuter)"/><circle cx="${f(-r * .1)}" cy="${f(r * .05)}" r="${f(r * .72)}" fill="url(#roseMid)" stroke="#a61e4d" stroke-width=".7"/><circle cx="${f(r * .05)}" cy="${f(-r * .05)}" r="${f(r * .4)}" fill="url(#roseHeart)" stroke="#a61e4d" stroke-width=".7"/></g>`;
   }
-
-  /* Tam büyümeden sonra her okunan dakika gülü daha çok taşırır: sınırsız.
-     v büyüdükçe sarmaşıklar çoğalır, uzar ve gül açar (çizim sayısı sınırlı, uzunluk/boyut sınırsız büyür). */
-  function overflow(x, wk) {
+  function extras(x) {
     if (x <= 0.0005) return '';
-    const v = x * 9, stretch = 1 + .45 * Math.log(1 + v), K = Math.min(12, Math.ceil(v * 1.4));
+    const v = x * 9, stretch = 1 + .4 * Math.log(1 + v), K = Math.min(10, Math.ceil(v * 1.4));
     let out = '';
     for (let i = 0; i < K; i++) {
-      const R = rng(7000 + i * 17), th = i * 0.35;
+      const R = rng(7000 + i * 17), side = i % 2 ? 1 : -1;
       const fr = smooth(clampN((v - i / 1.4) / .8, 0, 1));
       if (fr <= .01) continue;
-      const t0 = .16 + R() * .6, p0 = stemPt(t0, wk);
-      const dir = i % 2 ? 1 : -1;
-      let ang = (dir > 0 ? -25 : -155) + (R() - .5) * 50 + th * 8, px = p0[0], py = p0[1];
-      const pts = [[px, py]];
-      for (let k = 0; k < 5; k++) {
-        const step = (46 + R() * 34) * stretch;
-        ang += dir * (18 + R() * 24);                      // dışa doğru kıvrıl
-        px += Math.cos(ang * Math.PI / 180) * step; py += Math.sin(ang * Math.PI / 180) * step + 10 * k;
-        pts.push([px, py]);
+      const x0 = side < 0 ? 122 + R() * 34 : 244 + R() * 34, y0 = 347;
+      const P = [[x0, y0], [x0 + side * (24 + R() * 14), y0 - 10 - R() * 16], [x0 + side * (46 + R() * 26) * stretch, y0 + 6 + R() * 24], [x0 + side * (52 + R() * 34) * stretch, y0 + 56 + R() * 58]];
+      P[3][0] = clampN(P[3][0], -30, 336); P[3][1] = Math.min(P[3][1], 462);
+      P[2][0] = clampN(P[2][0], -30, 336);
+      const bz = t => { const u = 1 - t; return [0, 1].map(c => u * u * u * P[0][c] + 3 * u * u * t * P[1][c] + 3 * u * t * t * P[2][c] + t * t * t * P[3][c]); };
+      const pt = p => f(p[0]) + ',' + f(p[1]);
+      let s = `<path d="M${pt(P[0])}C${pt(P[1])} ${pt(P[2])} ${pt(P[3])}" pathLength="1" fill="none" stroke="#2d6a3b" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="1" stroke-dashoffset="${f2(1 - fr)}"/>`;
+      const nl = 4 + (i % 2);
+      for (let k = 0; k < nl; k++) {
+        const u = (k + 1.2) / (nl + .6), q = bz(u), q2 = bz(Math.min(1, u + .02));
+        const ang = Math.atan2(q2[1] - q[1], q2[0] - q[0]) * 180 / Math.PI + (k % 2 ? 62 : -62);
+        const op = clampN((fr - u) / .12, 0, 1);
+        if (op <= 0) continue;
+        s += `<path d="${leafPath(15 + R() * 6, 5.2)}" transform="translate(${f(q[0])} ${f(q[1])}) rotate(${f(ang)})" fill="url(#${k % 2 ? 'leafDark' : 'leafLight'})" stroke="#82d68f" stroke-width=".4" stroke-opacity=".6" opacity="${f2(op)}"/>`;
       }
-      const roses = [{ u: .45 + R() * .15, r: 8 + 2 * Math.log(1 + v), o: 1, t: (R() - .5) * 30 }, { u: .9, r: 7 + 2 * Math.log(1 + v), o: .9, t: (R() - .5) * 30 }]
-        .map(r => ({ u: r.u, r: r.r, t: r.t, o: clampN((v - i / 1.4 - .3) / .5, 0, 1) * r.o })).filter(r => r.o > .05);
-      out += vine(pts, fr, 60 + i * 3, { wk, roses, gap: 36, sc: 1 });
+      if (v > 1.2 + i * .5) { const e = bz(.97); s += bud(e[0], e[1], 6 + Math.min(4, Math.log(1 + v)), clampN((fr - .85) / .15, 0, 1)); }
+      out += `<g class="yaprak" style="transform-origin:${f(x0)}px ${f(y0)}px;animation-duration:${(5 + R() * 3).toFixed(1)}s;animation-delay:-${(R() * 6).toFixed(1)}s">${s}</g>`;
     }
     return out;
   }
 
-  /* ---------- ana çizim ---------- */
-  function mainSVG(s, wk) {
-    ROSES = [];
-    const P = CUR.P, U = CUR.U;
-    const tmax = lerp(.16, 1, 1 - Math.pow(1 - s, 1.7));
-    let out = defs();
-    out += `<ellipse cx="${BX}" cy="${CARD_Y + CARD_H - 2}" rx="52" ry="6" fill="#000" opacity=".12"/>`;
-    // saksı gövdesi
-    out += `<path d="M${BX - 36},${BY + 12}L${BX + 36},${BY + 12}L${BX + 26},${BY + 60}Q${BX},${BY + 66} ${BX - 26},${BY + 60}Z" fill="url(#pg${U})"/>` +
-      `<path d="M${BX - 36},${BY + 12}L${BX + 36},${BY + 12}L${BX + 26},${BY + 60}Q${BX},${BY + 66} ${BX - 26},${BY + 60}Z" fill="none" stroke="#7a3a1f" stroke-opacity=".35" stroke-width="1"/>` +
-      `<path d="M${BX - 22},${BY + 18}L${BX - 15},${BY + 56}" stroke="#fff" stroke-opacity=".3" stroke-width="5" stroke-linecap="round"/>` +
-      `<ellipse cx="${BX}" cy="${BY + 2}" rx="38" ry="7" fill="#4a2b1b"/>`;
-    const vs = [
-      { st: .26, span: .5, pts: [[BX + 30, BY + 4], [BX + 80, BY + 32], [BX + 140, BY + 52], [BX + 205, BY + 72], [BX + 245, BY + 112], [BX + 232, BY + 168], [BX + 190, BY + 208], [BX + 205, BY + 262], [BX + 240, BY + 302]], roses: [{ u: .5, r: 9, o: 1, t: 8, at: .72 }, { u: .93, r: 8, o: .8, t: -10, at: .9 }] },
-      { st: .46, span: .45, pts: [stemPt(.42, wk), [70, 232], [30, 272], [22, 332], [40, 402], [26, 470], [34, 540], [70, 592]], roses: [{ u: .45, r: 8, o: .9, t: -8, at: .78 }] },
-      { st: .6, span: .4, pts: [stemPt(.72, wk), [170, 140], [230, 100], [290, 72], [340, 42], [380, 14]], roses: [{ u: .6, r: 8, o: 1, t: 6, at: .85 }] }
-    ];
-    out += '<g class="breath">';
-    out += overflow(XT, wk);
-    for (const v of vs) {
-      const fr = smooth(clampN((s - v.st) / v.span, 0, 1));
-      const rs = v.roses.filter(r => s > r.at).map(r => ({ u: r.u, r: r.r, o: clampN((s - r.at) / .12, 0, 1) * r.o, t: r.t }));
-      out += vine(v.pts, fr, 1 + vs.indexOf(v) * 3, { wk, roses: rs });
-    }
-    // dallar
-    const BR = [
-      { t: .34, dir: 1, len: 70, up: .85, at: .22, rose: null },
-      { t: .52, dir: -1, len: 62, up: .8, at: .34, rose: { at: .6, r: 12 } },
-      { t: .66, dir: 1, len: 66, up: .85, at: .46, rose: { at: .68, r: 13 } },
-      { t: .78, dir: -1, len: 54, up: .7, at: .58, rose: { at: .8, r: 11 } }
-    ];
-    let tips = '', bi = 0;
-    for (const b of BR) {
-      bi++;
-      const gb = smooth(clampN((s - b.at) / .22, 0, 1)) * (tmax > b.t ? 1 : 0);
-      if (gb <= .02) continue;
-      const sp = stemPt(b.t, wk), len = b.len * gb;
-      const ex = sp[0] + b.dir * len, ey = sp[1] - len * b.up * .8 + wk * 46 * gb;
-      const cx = sp[0] + b.dir * len * .55, cy = sp[1] - len * .35;
-      out += `<path d="M${f(sp[0])},${f(sp[1])}Q${f(cx)},${f(cy)} ${f(ex)},${f(ey)}" fill="none" stroke="${P.s2}" stroke-width="2.6" stroke-linecap="round"/>` +
-        `<path d="M${f(sp[0])},${f(sp[1])}Q${f(cx)},${f(cy)} ${f(ex)},${f(ey)}" fill="none" stroke="${P.s1}" stroke-width="1" stroke-opacity=".6" stroke-linecap="round" transform="translate(-.5 -.5)"/>`;
-      for (const u of [.4, .72]) {
-        const px = (1 - u) * (1 - u) * sp[0] + 2 * u * (1 - u) * cx + u * u * ex, py = (1 - u) * (1 - u) * sp[1] + 2 * u * (1 - u) * cy + u * u * ey;
-        const sd = u < .5 ? -b.dir : b.dir, base = b.dir > 0 ? -30 : -150;
-        out += cleaf(200 + bi * 20 + Math.round(u * 10), px, py, droop(base + sd * 40 * b.dir, wk, b.dir), 19 * gb, smooth(clampN(gb * 1.4, 0, 1)), true);
-      }
-      if (b.rose && s > b.rose.at - .12) {
-        const o = clampN((s - b.rose.at) / .22, 0, 1);
-        tips += rose(300 + bi, ex, ey - b.rose.r * .5, b.rose.r * (.55 + .45 * smooth(clampN((s - b.rose.at + .12) / .3, 0, 1))), o, wk, wk * 38 + (b.dir * 6), true);
-      } else out += cleaf(260 + bi, ex, ey, droop(b.dir > 0 ? -50 : -130, wk, b.dir), 12 * gb, gb, true);
-    }
-    // gövde
-    const N = 16, L = [], Rr = [];
-    for (let i = 0; i <= N; i++) {
-      const t = tmax * i / N, p = stemPt(t, wk), a = (stemAng(t, wk) + 90) * Math.PI / 180, w = lerp(5.4, 2, t) / 2;
-      L.push([p[0] + Math.cos(a) * w, p[1] + Math.sin(a) * w]); Rr.push([p[0] - Math.cos(a) * w, p[1] - Math.sin(a) * w]);
-    }
-    out += `<path d="M${L.map(p => f(p[0]) + ',' + f(p[1])).join('L')}L${Rr.reverse().map(p => f(p[0]) + ',' + f(p[1])).join('L')}Z" fill="url(#sg${U})" stroke="${P.s2}" stroke-opacity=".4" stroke-width=".8" stroke-linejoin="round"/>`;
-    // dikenler
-    [.22, .32, .43, .54, .65, .76].forEach((t, i) => {
-      if (t > tmax - .03) return;
-      const p = stemPt(t, wk), a = stemAng(t, wk) + (i % 2 ? 72 : -72) + 0, rad = a * Math.PI / 180;
-      out += `<path d="M${f(p[0])},${f(p[1])}l${f(Math.cos(rad) * 6)},${f(Math.sin(rad) * 6)}l${f(Math.cos(rad + 1) * 3.4)},${f(Math.sin(rad + 1) * 3.4)}Z" fill="${P.s2}" opacity=".85"/>`;
-    });
-    // yapraklar
-    for (let i = 0; i < 9; i++) {
-      const t = .18 + i * .085, g = smooth(clampN((tmax - t) / .15, 0, 1));
-      if (g <= .02) continue;
-      const sd = i % 2 ? 1 : -1, p = stemPt(t, wk), ang = droop(stemAng(t, wk) + sd * 52, wk, sd);
-      out += cleaf(400 + i * 12, p[0], p[1], ang, (31 - 9 * t) * 1, g, true);
-    }
-    // uç
-    const tp = stemPt(tmax, wk), ta = stemAng(tmax, wk);
-    if (s > .36) {
-      const o = clampN((s - .46) / .3, 0, 1), r = lerp(7, 17, smooth(clampN((s - .36) / .5, 0, 1)));
-      tips += rose(500, tp[0], tp[1] - r * .55, r, o, wk, wk * 42, true);
-    } else {
-      out += cleaf(520, tp[0], tp[1], droop(ta, wk, 1), 14, 1, true) + cleaf(530, tp[0], tp[1], droop(ta - 38, wk, -1), 10, 1, true) + cleaf(540, tp[0], tp[1], droop(ta + 38, wk, 1), 10, 1, true);
-    }
-    out += tips + '</g>';
-    // saksı kenarı (önde)
-    out += `<path d="M${BX - 42},${BY + 4}Q${BX},${BY + 22} ${BX + 42},${BY + 4}L${BX + 40},${BY + 16}L${BX - 40},${BY + 16}Z" fill="url(#pg${U})"/>` +
-      `<path d="M${BX - 42},${BY + 4}Q${BX},${BY + 22} ${BX + 42},${BY + 4}" fill="none" stroke="#7a3a1f" stroke-opacity=".35"/>` +
-      `<path d="M${BX - 34},${BY + 6}Q${BX},${BY + 17} ${BX + 34},${BY + 6}" stroke="#fff" stroke-opacity=".28" stroke-width="2.5" fill="none" stroke-linecap="round"/>`;
-    // dökülmüş yapraklar / taç yaprakları
-    if (wk > .45) {
-      const R = rng(77);
-      for (let i = 0; i < 5; i++) out += `<g transform="translate(${f(BX - 60 + R() * 120)} ${f(BY + 66 + R() * 6)}) rotate(${f(R() * 360)}) scale(.55)">${leaflet(900 + i, 20, 7)}</g>`;
-      if (s > .5) for (let i = 0; i < 3; i++) out += `<g transform="translate(${f(BX - 40 + R() * 90)} ${f(BY + 68 + R() * 4)}) rotate(${f(R() * 360)})"><path d="${blob(7, 5, R)}" fill="${P.r2}" opacity=".7"/></g>`;
-    }
-    // ışık parçacıkları (sağlıklıyken)
-    if (wk < .3) for (let i = 0; i < 6; i++) { const R = rng(i + 301); out += `<circle class="mote" cx="${f(40 + R() * 150)}" cy="${f(190 + R() * 130)}" r="${f2(1.2 + R() * 1.6)}" fill="#fff6c9" style="animation-delay:-${(R() * 9).toFixed(1)}s;animation-duration:${(7 + R() * 5).toFixed(1)}s"/>`; }
-    return out;
-  }
-  function topSVG(s, wk) {
-    ROSES = [];
-    const fr = smooth(clampN((s - .7) / .25, 0, 1));
-    if (fr <= .01) return '';
-    let out = defs();
-    const rs = s > .82 ? [{ u: .5, r: 10, o: clampN((s - .82) / .12, 0, 1), t: 8 }, { u: .85, r: 8, o: clampN((s - .88) / .12, 0, 1), t: -6 }] : [];
-    out += vine([[408, -6], [350, 18], [290, 54], [226, 48], [176, 80], [118, 70]], fr, 40, { wk, roses: rs, gap: 34, sc: 1.1 });
-    if (s > .86) out += vine([[-8, -4], [30, 24], [66, 60], [44, 104]], smooth(clampN((s - .86) / .12, 0, 1)), 44, { wk, gap: 34 });
-    return out;
-  }
+  const blob = (rx, ry, R) => {
+    const j = () => 1 + (R() - .5) * .16, k = .56, a = rx * j(), b = ry * j(), c = rx * j(), d = ry * j();
+    return `M0,${f(-d)}C${f(k * a)},${f(-d)} ${f(a)},${f(-k * b)} ${f(a)},0C${f(a)},${f(k * b)} ${f(k * c)},${f(d)} 0,${f(d)}C${f(-k * c)},${f(d)} ${f(-c)},${f(k * b)} ${f(-c)},0C${f(-c)},${f(-k * b)} ${f(-k * a)},${f(-d)} 0,${f(-d)}Z`;
+  };
 
   /* ---------- sahne / DOM ---------- */
   const NS = 'http://www.w3.org/2000/svg';
@@ -287,8 +73,7 @@
     ok: ['Bugün hangi kitaptayız?', 'Birlikte okuyalım mı?', 'Yapraklarım seni bekliyordu.', 'Sayfa çevirirken ben de büyüyorum.', 'Güzel bir gün, güzel bir kitap.'],
     wilt: ['Biraz susadım… bir sayfa?', 'Seni özledim, bugün okur muyuz?', 'Yapraklarım düştü, bir sayfa iyi gelir.']
   };
-  const hideEl = (e, b) => { if (b) e.setAttribute('hidden', ''); else e.removeAttribute('hidden'); };
-  let el = null, over = null, svg = null, top = null, topSvg = null, bubble = null, txt = null;
+  let el = null, over = null, svg = null, art = null, exg = null, stEls = [], solEl = null, bubble = null, txt = null, curS = 0;
   let drawn = null, seen = null, tweenId = 0, bubbleT = 0, pokeT = 0, lastKey = '';
 
   function build() {
@@ -305,8 +90,21 @@
     svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('viewBox', '0 0 ' + VW + ' ' + VH); svg.setAttribute('aria-hidden', 'true');
     over.append(svg);
-    top = document.getElementById('plantTop');
-    topSvg = top;
+    art = document.createElementNS(NS, 'svg');
+    art.setAttribute('viewBox', '0 0 400 500'); art.setAttribute('fill', 'none'); art.setAttribute('overflow', 'visible');
+    art.setAttribute('x', f(GX - 200 * GS)); art.setAttribute('y', f(GB - 466 * GS));
+    art.setAttribute('width', f(400 * GS)); art.setAttribute('height', f(500 * GS));
+    art.innerHTML = ART + '<g id="gx"></g>';
+    svg.append(art);
+    exg = art.querySelector('#gx');
+    stEls = [1, 2, 3, 4, 5, 6].map(i => art.querySelector('#asama-' + i));
+    solEl = art.querySelector('#solgun');
+    // sallanma: yaprak/çiçek kendi bağlandığı noktadan, her biri farklı süre ve gecikmeyle
+    art.querySelectorAll('.yaprak,.cicek').forEach((g, i) => {
+      const R = rng(i * 13 + 5), m = /M\s*([\d.]+)[ ,]+([\d.]+)/.exec((g.querySelector('path') || {}).getAttribute ? g.querySelector('path').getAttribute('d') : '');
+      const o = g.classList.contains('cicek') || !m ? '200px 150px' : m[1] + 'px ' + m[2] + 'px';
+      g.style.cssText = `transform-origin:${o};animation-duration:${(5 + R() * 3).toFixed(1)}s;animation-delay:-${(R() * 6).toFixed(1)}s`;
+    });
     el.addEventListener('click', poke);
     window.addEventListener('resize', layout);
     return true;
@@ -321,16 +119,16 @@
     bubble.style.top = (el.offsetTop + el.offsetHeight - 76) + 'px';
   }
   function draw(s, wk, tw, x) {
-    XT = x || 0;
-    const P = palette(wk);
-    CUR = { P, U: '' };
-    svg.innerHTML = mainSVG(s, wk);
+    XT = x || 0; curS = s;
+    const w = smooth(clampN((wk - .1) / .5, 0, 1));          // solgun görünürlüğü
+    stEls.forEach((g, i) => { const o = stageW(s, i) * (1 - w); g.style.opacity = f2(o); g.style.display = o < .01 ? 'none' : ''; });
+    const k = lerp(.62, 1, clampN(s / .76, 0, 1));             // solgun, büyüklüğe göre küçük kalır
+    solEl.setAttribute('transform', `translate(200 342) scale(${f2(k)}) translate(-200 -342)`);
+    solEl.style.opacity = f2(w); solEl.style.display = w < .01 ? 'none' : '';
+    art.querySelector('#sarmasik').style.opacity = f2(smooth(clampN(XT / .12, 0, 1)));
+    exg.innerHTML = extras(XT);
     svg.classList.toggle('tw', !!tw);
     svg.classList.toggle('sad', wk > .45);
-    CUR = { P, U: 't' };
-    const ts = topSVG(s, wk);
-    topSvg.innerHTML = ts; hideEl(topSvg, !ts);
-    topSvg.classList.toggle('tw', !!tw);
   }
   function fmtDk(d) { d = Math.max(0, Math.round(d || 0)); return d >= 60 ? Math.floor(d / 60) + ' sa ' + (d % 60) + ' dk' : d + ' dk'; }
   function setText(s, wk, x, dk) {
@@ -348,14 +146,14 @@
   }
   function fx(kind) {
     // taç yaprağı / ışıltı: gül varsa gülden, yoksa gövdeden
-    const src = ROSES.length ? ROSES : [[BX, BY - 80, 10, 0]];
+    const ty = GB - 466 * GS, src = (curS > .42 ? [[200, 110]] : [[200, 250]]).map(p => [GX + (p[0] - 200) * GS, ty + p[1] * GS]);
     const g = document.createElementNS(NS, 'g'); svg.append(g);
     const n = kind === 'spark' ? 14 : 9, R = Math.random;
     for (let i = 0; i < n; i++) {
       const p = src[Math.floor(R() * src.length)], e = document.createElementNS(NS, kind === 'spark' ? 'circle' : 'path');
       const dx = (R() - .5) * 90, dy = 60 + R() * 110, rot = (R() - .5) * 420, dl = R() * .5;
       if (kind === 'spark') { e.setAttribute('r', f2(1.5 + R() * 2.2)); e.setAttribute('fill', '#fff2a8'); e.setAttribute('cx', f(p[0] + (R() - .5) * 60)); e.setAttribute('cy', f(p[1] - R() * 50)); e.setAttribute('class', 'fxs'); }
-      else { e.setAttribute('d', blob(5.5, 3.8, R)); e.setAttribute('fill', CUR.P.r2); e.setAttribute('class', 'fxp'); }
+      else { e.setAttribute('d', blob(5.5, 3.8, R)); e.setAttribute('fill', '#ff6b9a'); e.setAttribute('class', 'fxp'); }
       e.style.cssText = `--dx:${f(dx)}px;--dy:${f(dy)}px;--rot:${f(rot)}deg;animation-delay:${dl.toFixed(2)}s`;
       if (kind === 'spark') g.append(e);
       else { const o = document.createElementNS(NS, 'g'); o.setAttribute('transform', `translate(${f(p[0])} ${f(p[1])})`); o.append(e); g.append(o); }
@@ -366,8 +164,7 @@
     if (!svg) return;
     const st = window.okuyucuGul.getState();
     svg.classList.remove('poke'); void svg.getBoundingClientRect(); svg.classList.add('poke');
-    topSvg.classList.add('poke');
-    clearTimeout(pokeT); pokeT = setTimeout(() => { svg.classList.remove('poke'); topSvg.classList.remove('poke'); }, 1800);
+    clearTimeout(pokeT); pokeT = setTimeout(() => { svg.classList.remove('poke'); }, 1800);
     el.classList.remove('boing'); void el.offsetWidth; el.classList.add('boing');
     showQuote().then(ok => { if (!ok) { const L = st.soluk > .3 ? LINES.wilt : LINES.ok; say(L[Math.floor(Math.random() * L.length)]); } });
     if (st.soluk < .3) fx(st.buyume > .45 ? 'petal' : 'spark'); else fx('spark');
@@ -449,7 +246,7 @@
     if (!build()) return;
     const on = typeof activeBooks === 'function' && activeBooks().length > 0;
     el.hidden = !on; if (over) over.hidden = !on;
-    if (!on) { hideEl(topSvg, true); if (quote) quote.hidden = true; return; }
+    if (!on) { if (quote) quote.hidden = true; return; }
     if (!visible()) return;
     const st = window.okuyucuGul.getState();
     layout();
