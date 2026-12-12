@@ -6,6 +6,20 @@ const CORS = {
   'access-control-allow-headers': 'authorization,content-type',
   'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS',
 };
+const MODELS = ['@cf/google/gemma-3-12b-it', '@cf/meta/llama-3.1-8b-instruct-fp8'];
+const RATES = { '@cf/google/gemma-3-12b-it': [31371, 50560], '@cf/meta/llama-3.1-8b-instruct-fp8': [13778, 26128] };
+const BUDGET = 10000; // Workers AI ücretsiz günlük hak (nöron), UTC 00:00'da yenilenir
+const aiKey = () => 'ai:' + new Date().toISOString().slice(0, 10);
+async function aiLeft(env) {
+  const s = (await env.DOCS.get(aiKey(), 'json')) || { n: 0, neu: 0 };
+  const avg = s.n ? Math.max(60, s.neu / s.n) : 250;
+  return { n: s.n, neu: Math.round(s.neu), budget: BUDGET, left: Math.max(0, Math.floor((BUDGET - s.neu) / avg)) };
+}
+async function aiAdd(env, st, neu) {
+  const n = st.n + 1, tot = st.neu + neu;
+  await env.DOCS.put(aiKey(), JSON.stringify({ n, neu: tot }), { expirationTtl: 172800 });
+  return aiLeft(env);
+}
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...CORS, 'content-type': 'application/json' } });
 
 export default {
@@ -54,21 +68,28 @@ export default {
       const r = await fetch('https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + g.result.file_path);
       return new Response(r.body, { status: r.status, headers: { ...CORS, 'content-type': 'application/pdf' } });
     }
+    if (req.method === 'GET' && url.pathname === '/ai-left') return json(await aiLeft(env));
     if (req.method === 'POST' && url.pathname === '/ai') {
       if (!env.AI) return json({ error: 'AI bağlaması yok' }, 501);
       const b = await req.json().catch(() => ({}));
       const system = String(b.system || '').slice(0, 2000), user = String(b.user || '').slice(0, 24000);
       if (!user) return json({ error: 'boş' }, 400);
-      try {
-        const r = await env.AI.run(env.AI_MODEL || '@cf/google/gemma-3-12b-it', {
-          messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 700, temperature: 0.3,
-        });
-        const text = (r && (r.response || (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content))) || '';
-        return json({ text: String(text) });
-      } catch (e) {
-        const m = String(e && e.message || e);
-        return json({ error: m.slice(0, 200) }, /limit|quota|neuron|capacity/i.test(m) ? 429 : 502);
+      const st = await aiLeft(env);
+      if (st.neu >= BUDGET) return json({ error: 'Bugünkü ücretsiz hak doldu', left: st }, 429);
+      const errs = [];
+      for (const model of (env.AI_MODEL ? [env.AI_MODEL] : MODELS)) {
+        try {
+          const r = await env.AI.run(model, { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 700, temperature: 0.3 });
+          const text = (r && (r.response || (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content))) || '';
+          if (!text) { errs.push(model.split('/').pop() + ': boş yanıt'); continue; }
+          const us = (r && r.usage) || {}, rt = RATES[model] || [30000, 50000];
+          const neu = ((us.prompt_tokens || (system.length + user.length) / 3) * rt[0] + (us.completion_tokens || String(text).length / 3) * rt[1]) / 1e6;
+          return json({ text: String(text), left: await aiAdd(env, st, neu) });
+        } catch (e) { errs.push(model.split('/').pop() + ': ' + String(e && e.message || e).slice(0, 160)); }
       }
+      const m = errs.join(' | ');
+      console.error('ai', m);
+      return json({ error: m }, /allocation|limit|quota|neuron|capacity/i.test(m) ? 429 : 502);
     }
     if (req.method === 'DELETE' && url.pathname.startsWith('/doc/')) {
       await env.DOCS.delete('doc:' + decodeURIComponent(url.pathname.slice(5)));
