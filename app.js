@@ -1781,11 +1781,31 @@ const AI_SYS = 'Sen bir kitap okuma yardımcısısın. Yalnızca sana verilen ki
   'Türkçe, sade ve kısa yaz. Parçalarda cevap yoksa "Okuduğun kısımda bunu bulamadım." de. Sayfa numaralarını (s. 12) şeklinde belirt.';
 let aiQuota = null; // Worker'ın bildirdiği günlük kalan hak
 const aiQuotaText = () => aiQuota ? (aiQuota.left > 0 ? 'Bugün yaklaşık ' + aiQuota.left + ' soru hakkın kaldı (günlük ücretsiz hak, gece 03:00\'te yenilenir).' : 'Bugünkü ücretsiz yapay zekâ hakkın doldu (gece 03:00\'te yenilenir).') : '';
+/* Yapay zekâ: Worker'a herkes kendi Google girişiyle bağlanır (Worker belirteci Google'a doğrulatır, kota kullanıcı başınadır).
+   Telegram kurulumu yapılmış cihazda (sahip) eski uygulama anahtarı kullanılır. */
+const AI_URL = 'https://rapid-violet-091b.yusufakat563.workers.dev';
+async function aiFetch(path, opt = {}, quiet) {
+  let base, headers = { 'content-type': 'application/json' };
+  if (tgOk()) { base = lsGet('tgUrl', ''); headers.authorization = 'Bearer ' + lsGet('tgKey', ''); }
+  else {
+    let tok;
+    try { tok = await driveToken(false); } catch (e) { if (quiet) throw e; tok = await driveToken(true); }
+    base = AI_URL; headers.authorization = 'Bearer ' + tok; headers['x-auth'] = 'google';
+  }
+  let r;
+  try { r = await fetch(base + path, Object.assign({}, opt, { headers })); }
+  catch (e) { throw new Error('İnternete ulaşılamadı.'); }
+  if (r.status === 401) { gTok = null; throw new Error('Google oturumu doğrulanamadı. Ayarlar > Google hesabı üzerinden tekrar giriş yap.'); }
+  if (!r.ok) {
+    let d = ''; try { d = (await r.json()).error || ''; } catch (e) {}
+    const er = new Error('Sunucu yanıt vermedi (' + r.status + ').'); er.status = r.status; er.detail = d; throw er;
+  }
+  return r;
+}
 async function aiCall(user) {
   if (lowPower()) throw new Error('Pil tasarrufu modu açık, yapay zekâ çağrılmadı.');
-  if (!tgOk()) throw new Error('Yapay zekâ için Worker bağlantısı (Telegram\'dan getir kurulumu) gerekli.');
   try {
-    const r = await tgFetch('/ai', { method: 'POST', headers: { authorization: 'Bearer ' + lsGet('tgKey', ''), 'content-type': 'application/json' }, body: JSON.stringify({ system: AI_SYS, user }) });
+    const r = await aiFetch('/ai', { method: 'POST', body: JSON.stringify({ system: AI_SYS, user }) });
     const j = await r.json();
     if (j.left) aiQuota = j.left;
     if (!j.text) throw new Error('Boş yanıt geldi.');
@@ -1799,8 +1819,8 @@ async function aiCall(user) {
   }
 }
 async function aiRefreshQuota() {
-  if (lowPower() || !tgOk()) return;
-  try { aiQuota = await (await tgFetch('/ai-left')).json(); } catch (e) {}
+  if (lowPower() || !(tgOk() || signedIn())) return;
+  try { aiQuota = await (await aiFetch('/ai-left', {}, true)).json(); } catch (e) {}
 }
 async function showAsk() {
   if (!S.cur || !S.pdf) return;
@@ -1826,7 +1846,7 @@ async function showAsk() {
     h('div', { class: 'list' }, h('button', { class: 'item', onclick: () => { const v = !lsGet('askSpoiler', true); lsSet('askSpoiler', v); sw.classList.toggle('on', v); } },
       h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Yalnızca okuduğum kısımda ara'), h('div', { class: 'l2' }, 'Açıkken kitabın devamı (henüz okumadığın yerler) taranmaz, sürpriz bozulmaz.')), sw)),
     busy, quota, res,
-    h('p', { class: 'muted' }, 'Arama cihazında yapılır. Yapay zekâ cevabı için yalnızca seçilen kısa metin parçaları (kitabın tamamı değil) Cloudflare\'e gider; ücretsiz, günlük kotası vardır. Yapay zekâ kullanılamazsa cihazdaki sonuç gösterilir.'));
+    h('p', { class: 'muted' }, 'Arama cihazında yapılır. Yapay zekâ cevabı için yalnızca seçilen kısa metin parçaları (kitabın tamamı değil) Cloudflare\'e gider; Google girişin gerekir, ücretsizdir ve herkesin günlük kotası vardır. Yapay zekâ kullanılamazsa cihazdaki sonuç gösterilir.'));
   showQuota(); aiRefreshQuota().then(showQuota);
   let tok = 0;
   const lock = on => { [askBtn, bRecent, bAll].forEach(x => x.disabled = on); };
@@ -1987,26 +2007,28 @@ function showSettings() {
   const lb = lsGet('lastBackup', 0);
   b.append(h('p', { class: 'muted' }, 'Son yedek: ' + (lb ? new Date(lb).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' }) : 'henüz yok')));
 
-  b.append(h('h4', { class: 'sec' }, 'Google Drive yedeği'));
-  b.append(h('p', { class: 'muted' }, 'Yedek, Drive\'da "Okuyucu Yedek" klasörüne gider: kitapların PDF\'leri, okuma konumu, yer imleri, seri, hedef ve okuma hızın. Yeni kurulumda "Drive\'dan geri yükle" ile hepsi geri gelir. PDF\'ler büyük olabilir, Wi-Fi\'deyken yedekle.'));
-  const dstat = h('p', { class: 'muted' }, lsGet('driveStatus', 'Bağlı değil.'));
-  const asw = h('div', { class: 'switch' + (driveAutoOn() ? ' on' : '') }, h('i'));
-  const refresh = () => { dstat.textContent = lsGet('driveStatus', ''); };
-  b.append(h('div', { class: 'list', style: 'margin-top:8px' },
-    h('button', { class: 'item', onclick: async () => { dstat.textContent = 'Yedekleniyor…'; await driveBackupUI(true); refresh(); } },
-      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Şimdi yedekle'), h('div', { class: 'l2' }, 'PDF\'ler dahil, Drive\'a bağlanır. Wi-Fi\'deyken yap.'))),
-    h('button', { class: 'item', onclick: async () => { dstat.textContent = 'Yedekleniyor…'; await driveBackupUI(false); refresh(); } },
-      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Sadece bilgileri yedekle'), h('div', { class: 'l2' }, 'Küçük, birkaç KB. PDF yüklemez.'))),
-    h('button', { class: 'item', onclick: async () => { await driveRestore(); refresh(); } },
-      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Drive\'dan geri yükle'), h('div', { class: 'l2' }, 'Kitapları, konumları, seriyi ve ayarları geri getirir.'))),
-    h('button', { class: 'item', onclick: () => { const v = !driveAutoOn(); lsSet('driveAuto', v); asw.classList.toggle('on', v); } },
-      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Otomatik yedek sor'), h('div', { class: 'l2' }, 'Uygulamayı açtığında, aşağıda seçtiğin sıklıkta.')), asw)),
-    dstat);
-  const ssw = h('div', { class: 'switch' + (syncOn() ? ' on' : '') }, h('i'));
+  b.append(h('h4', { class: 'sec' }, 'Google hesabı'));
   const sstat = h('p', { class: 'muted', id: 'syncStat' }, lsGet('syncStatus', ''));
-  b.append(h('div', { class: 'list' },
-    h('button', { class: 'item', onclick: async () => { const v = !syncOn(); lsSet('driveSync', v); ssw.classList.toggle('on', v); if (v) { sstat.textContent = 'Bağlanılıyor…'; await syncNow(true); } } },
-      h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Hesapla eşitle (tüm cihazlar)'), h('div', { class: 'l2' }, 'Google hesabınla giriş. Kaldığın sayfa, yer imleri, vurgular, tema ve kitaplar tüm cihazlarda aynı olur. Pil için yalnızca uygulamayı açınca, kitabı kapatınca ve okurken en çok 30 dakikada bir eşitlenir. Her cihazda bir kez açman yeter.')), ssw)), sstat);
+  const acc = h('div', { class: 'list' });
+  const drawAcc = () => {
+    acc.textContent = '';
+    if (signedIn()) {
+      acc.append(
+        h('button', { class: 'item', onclick: async () => { sstat.textContent = 'Eşitleniyor…'; await syncNow(true); drawAcc(); } },
+          h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Şimdi eşitle'), h('div', { class: 'l2' }, 'Google hesabın bağlı. Kaldığın sayfa, yer imleri, vurgular, ayarlar ve kitaplar (PDF) Drive\'daki "Okuyucu Yedek" klasöründe tüm cihazlarında aynı olur; yedek de bu akışla otomatik alınır.'))),
+        h('button', { class: 'item', onclick: async () => {
+          const r = await modal({ title: 'Çıkış yapılsın mı?', text: 'Eşitleme ve Drive yedeği durur, yapay zekâ kapanır. Kitapların bu cihazda kalır, Drive\'daki dosyalar silinmez.', buttons: [{ id: 'out', label: 'Çıkış yap', danger: true }, { id: 'cancel', label: 'Vazgeç' }] });
+          if (r.id !== 'out') return;
+          try { if (gTok && window.google && google.accounts) google.accounts.oauth2.revoke(gTok.t, () => {}); } catch (e) {}
+          gTok = null; syncFolder = null; syncFile = null; lsSet('gUser', false); lsSet('syncStatus', ''); sstat.textContent = ''; drawAcc();
+        } }, h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Çıkış yap'), h('div', { class: 'l2' }, 'Bu cihazda Google bağlantısını keser.'))));
+    } else {
+      acc.append(h('button', { class: 'item', onclick: async () => { sstat.textContent = 'Bağlanılıyor…'; if (await googleLogin()) await syncNow(true); drawAcc(); sstat.textContent = lsGet('syncStatus', ''); } },
+        h('div', { class: 'grow' }, h('div', { class: 'l1' }, 'Google ile giriş yap'), h('div', { class: 'l2' }, 'Eşitleme, otomatik yedek ve yapay zekâ (Kitaba sor) için. Ücretsiz.'))));
+    }
+  };
+  drawAcc();
+  b.append(acc, sstat);
   const lsw = h('div', { class: 'switch' + (lsGet('lowPower', false) ? ' on' : '') }, h('i'));
   b.append(h('div', { class: 'list' },
     h('button', { class: 'item', onclick: () => { const v = !lsGet('lowPower', false); lsSet('lowPower', v); lsw.classList.toggle('on', v); applyLP(); } },
@@ -2135,12 +2157,35 @@ function driveToken(interactive) {
     try { await loadGsi(); } catch (e) { return rej(e); }
     const to = setTimeout(() => rej(driveErr('Giriş zaman aşımı', 'timeout')), 60000);
     const tc = google.accounts.oauth2.initTokenClient({
-      client_id: cid, scope: 'https://www.googleapis.com/auth/drive.file',
-      callback: r => { clearTimeout(to); if (r.error) rej(driveErr(r.error, r.error)); else { gTok = { t: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 }; res(gTok.t); } },
+      client_id: cid, scope: 'openid https://www.googleapis.com/auth/drive.file',
+      callback: r => { clearTimeout(to); if (r.error) rej(driveErr(r.error, r.error)); else { gTok = { t: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 }; lsSet('gUser', true); res(gTok.t); } },
       error_callback: e => { clearTimeout(to); const t = (e && e.type) || 'unknown'; rej(driveErr(t, t)); },
     });
     tc.requestAccessToken({ prompt: interactive ? '' : 'none' });
   });
+}
+async function googleLogin() {
+  try { await driveToken(true); lsSet('gUser', true); return true; }
+  catch (e) { toast(friendlyErr(e), 3500); return false; }
+}
+/* açılışta Google girişi: düğme doğrudan dokunuşta pencere açar (iPhone bunu şart koşar). Atlanırsa günde bir kez tekrar sorulur */
+function maybeLoginGate() {
+  if (signedIn() || TOUR.active || lsGet('gateDay', '') === dayKey() || document.querySelector('.overlay')) return;
+  lsSet('gateDay', dayKey());
+  const ov = h('div', { class: 'overlay' });
+  const close = () => { ov.style.transition = 'opacity .2s'; ov.style.opacity = '0'; setTimeout(() => ov.remove(), 200); };
+  const go = h('button', { class: 'p', onclick: async () => {
+    go.textContent = 'Bağlanılıyor…';
+    if (await googleLogin()) { close(); toast('Giriş yapıldı'); syncNow(true); } else go.textContent = 'Tekrar dene';
+  } }, 'Google ile giriş yap');
+  ov.append(h('div', { class: 'alert' },
+    h('div', { class: 'abody' },
+      h('h3', {}, 'Google ile giriş'),
+      h('p', {}, 'Okuyucu\'yu Google hesabınla kullan: kaldığın sayfa, yer imleri ve kitapların Drive\'ında "Okuyucu Yedek" klasörüne yedeklenir ve tüm cihazlarında aynı olur. Yapay zekâ (Kitaba sor) da bu girişle çalışır. Hepsi ücretsiz.'),
+      h('p', { class: 'muted', style: 'font-size:12px;margin-top:8px' }, 'Gizlilik: Uygulama yalnızca kendi oluşturduğu dosyaları görür; Drive\'ındaki diğer dosyalara erişemez. Yapay zekâya soru sorduğunda seçilen kısa kitap parçaları işlenmek üzere Cloudflare\'e gönderilir. ',
+        h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener' }, 'Gizlilik politikası'))),
+    h('div', { class: 'abtns col' }, go, h('button', { onclick: close }, 'Şimdilik atla'))));
+  document.body.append(ov);
 }
 /* Drive: klasör, yükleme, indirme */
 const DAPI = 'https://www.googleapis.com/drive/v3/files';
@@ -2235,7 +2280,9 @@ async function driveBackupUI(withPdfs) {
   return r;
 }
 const driveAskDays = () => { const n = Number(lsGet('driveAskDays', 7)); return n >= 1 ? n : 7; };
-const driveAutoOn = () => lsGet('driveAuto', !!lsGet('lastDrive', 0));
+/* Google hesabı: giriş yapıldıysa eşitleme ve Drive yedeği tek akış olarak hep açık (eski ayarlar buraya taşınır) */
+const signedIn = () => { const v = lsGet('gUser', null); return v === null ? !!(lsGet('driveSync', false) || lsGet('driveAuto', false) || lsGet('lastDrive', 0)) : !!v; };
+const driveAutoOn = () => signedIn();
 /* ayarlanan günde bir (varsayılan 7): PDF yükleme gerekiyorsa Wi-Fi'de misin diye sorar, gerekmiyorsa sessizce küçük yedek alır */
 async function maybeDriveDaily() {
   if (lowPower()) return;
@@ -2267,7 +2314,7 @@ const lowPower = () => !!lsGet('lowPower', false) || batLow;
 function applyLP() { document.documentElement.toggleAttribute('data-lp', lowPower()); }
 applyLP();
 if (navigator.getBattery) navigator.getBattery().then(bt => { const u = () => { batLow = !bt.charging && bt.level <= 0.2; applyLP(); }; u(); bt.addEventListener('levelchange', u); bt.addEventListener('chargingchange', u); }).catch(() => {});
-const syncOn = () => lsGet('driveSync', !!lsGet('lastDrive', 0));
+const syncOn = () => signedIn();
 const syncKey = b => (b.orig || b.name) + '|' + b.size;
 let syncBusy = null, syncAgain = false, syncPushT = 0, syncLastPush = 0, syncFile = null, syncFolder = null, syncNeedTap = false;
 const SYNC_GAP = 1800000;   // okurken en sık 30 dakikada bir yükle (çıkınca/kitabı kapatınca hemen yüklenir)
@@ -2738,6 +2785,7 @@ async function init() {
   checkAchievements();
   setTimeout(maybeShowAchievement, 900);
   setTimeout(() => syncNow(false), 1200);
+  setTimeout(maybeLoginGate, 1500);
   setTimeout(() => { if (achBusy) return; if (driveAutoOn()) maybeDriveDaily(); else maybeBackupReminder(); }, 1800);
   if (T) { if (T.since) { T.acc += Date.now() - T.since; T.since = null; T.segs.push([T.startPos, T.maxPos]); persistT(); } }
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
